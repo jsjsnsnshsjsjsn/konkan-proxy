@@ -472,6 +472,32 @@ def main() -> int:
 
     problems += report("unsigned build requests no entitlements", unsigned_problems)
 
+    # ── 7d · version identity must come from the build, not a literal ───
+    # A literal CFBundleVersion means every .ipa shares one identity. ESign
+    # believes the bundle is already installed, and iOS reuses the cached
+    # home-screen icon — the grey placeholder survived a rebuild because of it.
+    version_problems: list[str] = []
+    for relative in ["ApexAgent/Resources/Info.plist", "ApexAgentShare/Info.plist",
+                     "ApexAgentWidget/Info.plist"]:
+        full = os.path.join(ROOT, relative)
+        if not os.path.exists(full):
+            continue
+        try:
+            info = plistlib.loads(open(full, "rb").read())
+        except Exception:  # noqa: BLE001
+            version_problems.append(f"{relative} is not a valid plist")
+            continue
+        for key, build_setting in (("CFBundleVersion", "CURRENT_PROJECT_VERSION"),
+                                   ("CFBundleShortVersionString", "MARKETING_VERSION")):
+            value = str(info.get(key, ""))
+            if value != f"$({build_setting})":
+                version_problems.append(
+                    f"{relative} hardcodes {key}={value!r}; it must be "
+                    f"'$({build_setting})' or every build shares one identity"
+                )
+
+    problems += report("version identity is stamped per build", version_problems)
+
     # ── 8 · actor isolation (missing `await`) ──────────────────────────
     # A missing `await` before an actor member is a hard compile error, and it
     # is easy to introduce because the call reads like a normal property access.
