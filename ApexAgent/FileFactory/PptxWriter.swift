@@ -55,6 +55,28 @@ enum PptxWriter {
 
         var current: Slide?
 
+        /// `current?.x = current?.x ...` is two overlapping accesses to the same
+        /// optional storage, which Swift rejects. All mutation goes through
+        /// these helpers instead.
+        func ensure(_ title: String) {
+            if current == nil {
+                current = Slide(title: title, bullets: [], body: nil, isTitleSlide: false)
+            }
+        }
+
+        func appendBody(_ text: String, separator: String = "\n") {
+            var slide = current ?? Slide(title: "Overview", bullets: [], body: nil, isTitleSlide: false)
+            let existing = slide.body ?? ""
+            slide.body = existing.isEmpty ? text : existing + separator + text
+            current = slide
+        }
+
+        func appendBullets(_ items: [String]) {
+            var slide = current ?? Slide(title: "Overview", bullets: [], body: nil, isTitleSlide: false)
+            slide.bullets.append(contentsOf: items)
+            current = slide
+        }
+
         func commit() {
             guard let slide = current else { return }
             if !slide.bullets.isEmpty || slide.body != nil {
@@ -70,45 +92,29 @@ enum PptxWriter {
                 current = Slide(title: MarkdownParser.plain(text), bullets: [], body: nil, isTitleSlide: false)
 
             case .heading(_, let text):
-                if current == nil {
-                    current = Slide(title: MarkdownParser.plain(text), bullets: [], body: nil, isTitleSlide: false)
-                } else {
-                    current?.body = (current?.body ?? "") + "\n**\(MarkdownParser.plain(text))**"
-                }
+                ensure("Overview")
+                appendBody("**\(MarkdownParser.plain(text))**")
 
             case .bulletList(let items), .orderedList(let items):
-                if current == nil {
-                    current = Slide(title: "Overview", bullets: [], body: nil, isTitleSlide: false)
-                }
-                current?.bullets.append(contentsOf: items.map(MarkdownParser.plain))
+                ensure("Overview")
+                appendBullets(items.map(MarkdownParser.plain))
 
             case .paragraph(let text):
-                if current == nil {
-                    current = Slide(title: "Overview", bullets: [], body: nil, isTitleSlide: false)
-                }
-                let plain = MarkdownParser.plain(text)
-                current?.body = (current?.body ?? "") + (current?.body == nil ? "" : "\n") + plain
+                ensure("Overview")
+                appendBody(MarkdownParser.plain(text))
 
             case .table(let headers, let rows):
-                if current == nil {
-                    current = Slide(title: "Data", bullets: [], body: nil, isTitleSlide: false)
-                }
-                let header = headers.joined(separator: " · ")
-                let lines = rows.prefix(8).map { $0.joined(separator: " · ") }
-                current?.bullets.append("■ " + header)
-                current?.bullets.append(contentsOf: lines)
+                ensure("Data")
+                appendBullets(["■ " + headers.joined(separator: " · ")])
+                appendBullets(rows.prefix(8).map { $0.joined(separator: " · ") })
 
             case .quote(let text):
-                if current == nil {
-                    current = Slide(title: "Note", bullets: [], body: nil, isTitleSlide: false)
-                }
-                current?.body = (current?.body ?? "") + "\n“\(MarkdownParser.plain(text))”"
+                ensure("Note")
+                appendBody("\u{201C}\(MarkdownParser.plain(text))\u{201D}")
 
             case .codeBlock(_, let code):
-                if current == nil {
-                    current = Slide(title: "Code", bullets: [], body: nil, isTitleSlide: false)
-                }
-                current?.body = (current?.body ?? "") + "\n" + String(code.prefix(700))
+                ensure("Code")
+                appendBody(String(code.prefix(700)))
 
             case .rule, .image:
                 continue
