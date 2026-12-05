@@ -6,7 +6,5 @@
 	<array>
 		<string>group.com.apexagent.app</string>
 	</array>
-	<key>aps-environment</key>
-	<string>development</string>
 </dict>
 </plist>

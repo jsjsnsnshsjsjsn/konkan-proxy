@@ -592,6 +592,19 @@ struct AboutView: View {
             }
 
             Section {
+                // Rendered from the running process, not from documentation:
+                // this is how you can tell whether a re-signed build actually
+                // received the App Group entitlement.
+                infoRow(SharedConstants.hasAppGroup ? "checkmark.shield.fill" : "exclamationmark.shield",
+                        "App Group",
+                        SharedConstants.hasAppGroup
+                        ? "Available — the Share Extension, widget and Live Activity can exchange files."
+                        : "Not granted by this signature. Files stay private to the app; the Share Extension and widget cannot hand work over. Re-sign with a profile that includes the App Group, or use an unsigned build with TrollStore.")
+                infoRow(SharedConstants.hasURLScheme ? "link" : "link.badge.plus",
+                        "URL scheme",
+                        SharedConstants.hasURLScheme
+                        ? "apexagent:// is registered — the Share Extension can reopen the app."
+                        : "Not registered by this signature. The Share Extension hands over through the App Group only.")
                 infoRow("app.badge.checkmark", "Unsigned .ipa",
                         "build-ipa.yml produces a sideloadable build. Use TrollStore (no resign) or AltStore/Sideloadly.")
                 infoRow("signature", "Signed builds",

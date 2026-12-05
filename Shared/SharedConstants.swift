@@ -40,28 +40,75 @@ public enum SharedConstants {
 
     // MARK: - App Group layout
 
+    /// The shared App Group container.
+    ///
+    /// Returns nil when the app was signed without the App Groups entitlement —
+    /// which is what happens when a build is re-signed with a free Apple ID
+    /// (ESign, AltStore, Sideloadly). Every caller must therefore treat these
+    /// URLs as optional and fall back to a private directory; the app has to
+    /// keep working, it just loses cross-process sharing.
     public static var containerURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
     }
 
+    /// True when the App Group is actually available in this process.
+    /// The Settings screen surfaces this so the limitation is visible rather
+    /// than mysterious.
+    public static var hasAppGroup: Bool { containerURL != nil }
+
+    /// Private fallback used when the App Group is unavailable.
+    ///
+    /// `Application Support` is the correct home for app-owned content that is
+    /// not user-facing: it is backed up, excluded from the Caches purge, and
+    /// needs no extra entitlement.
+    static func fallbackDirectory(_ name: String) -> URL? {
+        guard let support = try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        ) else { return nil }
+        return ensure(support.appendingPathComponent(name, isDirectory: true))
+    }
+
+    /// App Group directory when available, otherwise the private fallback.
+    static func directory(group name: String, fallback: String? = nil) -> URL? {
+        if let base = containerURL {
+            return ensure(base.appendingPathComponent(name, isDirectory: true))
+        }
+        return fallbackDirectory(fallback ?? name)
+    }
+
     public static var inboxURL: URL? {
-        guard let base = containerURL else { return nil }
-        return ensure(base.appendingPathComponent("Inbox", isDirectory: true))
+        directory(group: "Inbox")
     }
 
     public static var mediaCacheURL: URL? {
-        guard let base = containerURL else { return nil }
-        return ensure(base.appendingPathComponent("MediaCache", isDirectory: true))
+        directory(group: "MediaCache", fallback: "Caches/MediaCache")
     }
 
     public static var artifactURL: URL? {
-        guard let base = containerURL else { return nil }
-        return ensure(base.appendingPathComponent("Artifacts", isDirectory: true))
+        directory(group: "Artifacts")
     }
 
     public static var liveStateURL: URL? {
-        guard let base = containerURL else { return nil }
-        return ensure(base.appendingPathComponent("LiveState", isDirectory: true))
+        directory(group: "LiveState", fallback: "LiveState")
+    }
+
+    /// Whether a URL scheme exists at all. `CFBundleURLTypes` is dropped when a
+    /// build is re-signed, so `importURL` must not be force-unwrapped.
+    public static var hasURLScheme: Bool {
+        guard let types = Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]]
+        else { return false }
+        return types.contains { ($0["CFBundleURLSchemes"] as? [String])?.contains(urlScheme) == true }
+    }
+
+    /// Deep link back into the app, or nil when the scheme is not registered.
+    public static func importURL(id: String) -> URL? {
+        guard hasURLScheme else { return nil }
+        let allowed = CharacterSet.urlQueryAllowed.subtracting(CharacterSet(charactersIn: "&?#+="))
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
+        return URL(string: "\(urlScheme)://import?id=\(encoded)")
     }
 
     @discardableResult

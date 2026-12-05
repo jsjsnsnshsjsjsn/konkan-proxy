@@ -408,6 +408,41 @@ def main() -> int:
 
     problems += report("plists and entitlements are consistent", plist_problems)
 
+    # ── 7b · nothing that a free-Apple-ID signature cannot grant ────────
+    # ESign / AltStore / Sideloadly re-sign an unsigned .ipa with a free
+    # personal team. That profile cannot carry push or iCloud entitlements, and
+    # an .ipa asking for them fails with "Unable to Install" *before* launch.
+    # The app must therefore only request what it actually uses.
+    restricted_entitlements = {
+        "aps-environment": "push notifications (needs a paid team)",
+        "com.apple.developer.icloud-container-identifiers": "iCloud (needs a paid team)",
+        "com.apple.developer.icloud-services": "iCloud (needs a paid team)",
+        "com.apple.developer.associated-domains": "associated domains (needs a paid team)",
+        "com.apple.developer.applesignin": "Sign in with Apple (needs a paid team)",
+    }
+    sideload_problems: list[str] = []
+    merged_entitlements: dict[str, str] = {}
+    for relative in entitlements:
+        full = os.path.join(ROOT, relative)
+        if not os.path.exists(full):
+            continue
+        try:
+            payload = plistlib.loads(open(full, "rb").read())
+        except Exception:  # noqa: BLE001
+            continue
+        for key, why in restricted_entitlements.items():
+            if key in payload:
+                sideload_problems.append(f"{relative} requests {key} — {why}; a free-ID re-sign fails with 'Unable to Install'")
+        for key in payload:
+            merged_entitlements.setdefault(key, relative)
+
+    # Entitlements must agree across the app and its embedded extensions.
+    if len({str(plistlib.loads(open(os.path.join(ROOT, r), "rb").read()).get("com.apple.security.application-groups"))
+            for r in entitlements if os.path.exists(os.path.join(ROOT, r))}) > 1:
+        sideload_problems.append("targets disagree about com.apple.security.application-groups")
+
+    problems += report("entitlements are free-ID sideload-safe", sideload_problems)
+
     # ── 8 · actor isolation (missing `await`) ──────────────────────────
     # A missing `await` before an actor member is a hard compile error, and it
     # is easy to introduce because the call reads like a normal property access.
