@@ -1,0 +1,49 @@
+# macOS
+.DS_Store
+._*
+
+# Xcode
+build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# Python (backend local runs)
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+*.egg-info/
+
+# Secrets & local config
+.env
+backend/.env
+*.p12
+*.mobileprovision
+*.cer
+*.pem
+
+# Editor
+.vscode/
+.idea/
+
+# The Xcode project is generated from project.yml (source of truth):
+#   ./scripts/bootstrap.sh
+ApexAgent.xcodeproj/
+
+# verify venvs / local tooling
+.verify-venv/
