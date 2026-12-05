@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Entitlements for the *unsigned* .ipa — deliberately empty.
+
+  An unsigned build is always re-signed before it reaches a device, with
+  ESign, AltStore, Sideloadly, or TrollStore. The re-signer generates the
+  entitlements from whatever the installed provisioning profile can grant, and
+  a free personal team can grant almost nothing. If the archived bundle still
+  requests an App Group, the re-signer copies that request into the signature,
+  iOS compares it against the profile, finds it absent, and refuses the
+  install — the failure surfaces as "Unable to Install" with no explanation.
+
+  So the unsigned artifact requests nothing. SharedConstants.containerURL then
+  returns nil and every path falls back to Application Support, which keeps
+  file generation, the artifact vault, media import and memory working. What is
+  genuinely lost is cross-process sharing: the Share Extension and the widget
+  cannot hand files over on this build.
+
+  The signed build (ENABLE_SIGNED_BUILD=true) keeps the real entitlements in
+  ApexAgent/Resources/ApexAgent.entitlements and is not affected by this file.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

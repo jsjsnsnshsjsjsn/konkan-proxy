@@ -443,6 +443,35 @@ def main() -> int:
 
     problems += report("entitlements are free-ID sideload-safe", sideload_problems)
 
+    # ── 7c · the unsigned archive must request no entitlements at all ───
+    # The signed build keeps the App Group; the unsigned one must not, because
+    # a free-ID re-sign cannot grant it and an .ipa that asks is rejected with
+    # "Unable to Install". Guard the contract between the workflow and the file.
+    unsigned_problems: list[str] = []
+    workflow = os.path.join(ROOT, ".github/workflows/build-ipa.yml")
+    unsigned_plist = os.path.join(ROOT, "deploy/entitlements-unsigned.plist")
+    if os.path.exists(workflow):
+        workflow_text = open(workflow, encoding="utf-8").read()
+        # Only the unsigned job matters; the signed job legitimately keeps them.
+        # Slice the unsigned job by its job header, not by the first mention of
+        # "signed-ipa" — that string also appears inside the unsigned job.
+        unsigned_job = workflow_text.split("\n  unsigned-ipa:")[-1].split("\n  signed-ipa:")[0]
+        if "CODE_SIGN_ENTITLEMENTS" not in unsigned_job:
+            unsigned_problems.append(
+                "the unsigned archive does not override CODE_SIGN_ENTITLEMENTS — "
+                "the archived bundle will request the App Group and fail to install"
+            )
+        if not os.path.exists(unsigned_plist):
+            unsigned_problems.append("deploy/entitlements-unsigned.plist is missing")
+        else:
+            payload = plistlib.loads(open(unsigned_plist, "rb").read())
+            if payload:
+                unsigned_problems.append(
+                    f"deploy/entitlements-unsigned.plist is not empty: {sorted(payload)}"
+                )
+
+    problems += report("unsigned build requests no entitlements", unsigned_problems)
+
     # ── 8 · actor isolation (missing `await`) ──────────────────────────
     # A missing `await` before an actor member is a hard compile error, and it
     # is easy to introduce because the call reads like a normal property access.
