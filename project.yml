@@ -1,0 +1,158 @@
+# ApexGen — ApexAgent project spec
+#
+# This file is the source of truth for the Xcode project. Generate it with:
+#
+#     brew install xcodegen && xcodegen generate
+#
+# (The generated ApexAgent.xcodeproj is committed too, so you can open the
+# project without installing XcodeGen. Regenerate after adding files.)
+#
+# Language mode note: the codebase is written for Swift 6 (actors, Sendable
+# boundaries, no global mutable state) but builds in Swift 5 language mode with
+# `targeted` strict concurrency so the first build is never blocked by a
+# warning. Flip SWIFT_VERSION to "6.0" and SWIFT_STRICT_CONCURRENCY to
+# "complete" once you are ready to enforce it fully.
+
+name: ApexAgent
+
+options:
+  bundleIdPrefix: com.apexagent
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+  developmentLanguage: en
+  xcodeVersion: "16.0"
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: targeted
+    IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    TARGETED_DEVICE_FAMILY: "1,2"          # iPhone + iPad
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    CLANG_ENABLE_MODULES: YES
+    SWIFT_EMIT_LOC_STRINGS: NO
+    DEAD_CODE_STRIPPING: YES
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: 1.0.0
+  configs:
+    Debug:
+      SWIFT_OPTIMIZATION_LEVEL: "-Onone"
+      SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+      GCC_PREPROCESSOR_DEFINITIONS: "DEBUG=1 $(inherited)"
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
+      SWIFT_COMPILATION_MODE: wholemodule
+      VALIDATE_PRODUCT: YES
+
+targets:
+
+  # ─────────────────────────────────────────────────────────────── main app ──
+  ApexAgent:
+    type: application
+    platform: iOS
+    sources:
+      - path: ApexAgent
+        excludes:
+          - "Resources/Info.plist"
+          - "Resources/ApexAgent.entitlements"
+      # Compiled into all three targets (app-group contract, bidi, haptics).
+      - path: Shared
+    info:
+      path: ApexAgent/Resources/Info.plist
+    entitlements:
+      path: ApexAgent/Resources/ApexAgent.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app
+        PRODUCT_NAME: ApexAgent
+        INFOPLIST_KEY_CFBundleDisplayName: ApexAgent
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_ENTITLEMENTS: ApexAgent/Resources/ApexAgent.entitlements
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_PREVIEWS: YES
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
+    dependencies:
+      - target: ApexAgentShare
+        embed: true
+        codeSign: true
+      - target: ApexAgentWidget
+        embed: true
+        codeSign: true
+
+  # ──────────────────────────────────────────────────────── share extension ──
+  ApexAgentShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ApexAgentShare
+        excludes:
+          - "Info.plist"
+          - "ApexAgentShare.entitlements"
+      - path: Shared
+    info:
+      path: ApexAgentShare/Info.plist
+    entitlements:
+      path: ApexAgentShare/ApexAgentShare.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app.share
+        PRODUCT_NAME: ApexAgentShare
+        CODE_SIGN_ENTITLEMENTS: ApexAgentShare/ApexAgentShare.entitlements
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  # ─────────────────────────────────────────────── widget / live activity ──
+  ApexAgentWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ApexAgentWidget
+        excludes:
+          - "Info.plist"
+          - "ApexAgentWidget.entitlements"
+      - path: Shared
+    info:
+      path: ApexAgentWidget/Info.plist
+    entitlements:
+      path: ApexAgentWidget/ApexAgentWidget.entitlements
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app.widget
+        PRODUCT_NAME: ApexAgentWidget
+        CODE_SIGN_ENTITLEMENTS: ApexAgentWidget/ApexAgentWidget.entitlements
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+
+  # ─────────────────────────────────────────────────────────── unit tests ──
+  ApexAgentTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ApexAgentTests
+    dependencies:
+      - target: ApexAgent
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+
+schemes:
+  ApexAgent:
+    build:
+      targets:
+        ApexAgent: all
+    run:
+      config: Debug
+      environmentVariables:
+        OS_ACTIVITY_MODE: disable
+    archive:
+      config: Release
+    test:
+      config: Debug
+      targets:
+        - ApexAgentTests

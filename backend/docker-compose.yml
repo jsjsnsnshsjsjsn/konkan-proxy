@@ -1,0 +1,23 @@
+services:
+  apex-backend:
+    build: .
+    image: apex-backend:latest
+    ports:
+      - "8000:8000"
+    environment:
+      # Generate with: openssl rand -hex 24
+      APEX_TOKEN: "${APEX_TOKEN:?set APEX_TOKEN before starting}"
+      # Optional search providers
+      TAVILY_API_KEY: "${TAVILY_API_KEY:-}"
+      SERPER_API_KEY: "${SERPER_API_KEY:-}"
+      APEX_SANDBOX_MEMORY_MB: "1024"
+    # Hardening: no new privileges, all capabilities dropped, read-only root.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=2g,mode=1777
+    shm_size: "512m"
+    restart: unless-stopped
