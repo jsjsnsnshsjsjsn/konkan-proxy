@@ -222,6 +222,11 @@ jobs:
             exit 1
           fi
 
+          # Fail before packaging if the bundle still requests an entitlement a
+          # free-Apple-ID re-sign cannot grant — that installs as a bare
+          # "Unable to Install" with no explanation. See the script for why.
+          python3 deploy/assert_unsigned_entitlements.py "$APP"
+
           # Strips signature residue, normalises every Info.plist to XML,
           # restores execute bits, writes a deterministic archive — then
           # verifies the result and fails the job if the layout is wrong.
