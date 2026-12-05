@@ -149,7 +149,27 @@ jobs:
           echo "scheme=$SCHEME" >> "$GITHUB_OUTPUT"
           echo "Detected project=$PROJECT scheme=$SCHEME config=$CONFIG"
 
+      - name: Stamp a unique build number
+        id: stamp
+        run: |
+          set -euo pipefail
+          # Why this exists: a re-signed .ipa whose CFBundleVersion never
+          # changes is indistinguishable from the one already installed. iOS
+          # keeps the old home-screen icon, keeps the old entitlement grant,
+          # and ESign reports "Unable to Install" because it believes the
+          # bundle is already present. Stamping each run makes every download a
+          # genuinely new build.
+          BUILD="${{ github.run_number }}"
+          VERSION="1.1.0"
+          echo "build=$BUILD"     >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "Stamped version $VERSION ($BUILD)"
+
       - name: Archive for device (code signing disabled)
+        # CODE_SIGN_ENTITLEMENTS points at an intentionally empty plist so the
+        # archived bundle requests no App Group. A free-Apple-ID re-sign cannot
+        # grant App Groups, and an .ipa that asks for one is rejected at
+        # install time with "Unable to Install". See deploy/entitlements-unsigned.plist.
         run: |
           set -euo pipefail
           xcodebuild \
@@ -166,6 +186,9 @@ jobs:
             EXPANDED_CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
+            CURRENT_PROJECT_VERSION="${{ steps.stamp.outputs.build }}" \
+            MARKETING_VERSION="${{ steps.stamp.outputs.version }}" \
+            CODE_SIGN_ENTITLEMENTS="deploy/entitlements-unsigned.plist" \
             archive 2>&1 | tee build.log
 
       - name: Package and verify the .ipa
@@ -178,6 +201,31 @@ jobs:
             exit 1
           fi
           echo "app=$APP"
+
+          # Assert the version stamp actually reached the bundle. A literal in a
+          # hand-written Info.plist is copied verbatim, so xcodebuild's
+          # MARKETING_VERSION / CURRENT_PROJECT_VERSION only take effect if the
+          # plist contains the $(...) reference. Without this check every .ipa
+          # silently shipped as 1.0.0 (1): ESign then reports "Unable to
+          # Install" and iOS keeps the cached home-screen icon.
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" > /tmp/actual_build
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" > /tmp/actual_version
+          ACTUAL_BUILD=$(cat /tmp/actual_build)
+          ACTUAL_VERSION=$(cat /tmp/actual_version)
+          echo "bundle version $ACTUAL_VERSION ($ACTUAL_BUILD)"
+          if [ "$ACTUAL_BUILD" != "${{ steps.stamp.outputs.build }}" ]; then
+            echo "::error::CFBundleVersion is '$ACTUAL_BUILD', expected '${{ steps.stamp.outputs.build }}'. The Info.plist does not use \$(CURRENT_PROJECT_VERSION), so every download would share one identity and re-installing would fail."
+            exit 1
+          fi
+          if [ "$ACTUAL_VERSION" != "${{ steps.stamp.outputs.version }}" ]; then
+            echo "::error::CFBundleShortVersionString is '$ACTUAL_VERSION', expected '${{ steps.stamp.outputs.version }}'."
+            exit 1
+          fi
+
+          # Fail before packaging if the bundle still requests an entitlement a
+          # free-Apple-ID re-sign cannot grant — that installs as a bare
+          # "Unable to Install" with no explanation. See the script for why.
+          python3 deploy/assert_unsigned_entitlements.py "$APP"
 
           # Strips signature residue, normalises every Info.plist to XML,
           # restores execute bits, writes a deterministic archive — then
