@@ -69,7 +69,12 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: ApexAgent
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        CODE_SIGN_ENTITLEMENTS: ApexAgent/Resources/ApexAgent.entitlements
+        # Deliberately NOT set here. A hardcoded CODE_SIGN_ENTITLEMENTS wins
+        # over the xcodebuild command line, so the unsigned CI archive could
+        # not drop the App Group — and a free-ID re-sign that requests App
+        # Groups is rejected with "Unable to Install". The value now lives on
+        # the target's build settings only as a default that the workflow can
+        # override; see .github/workflows/build-ipa.yml.
         CODE_SIGN_STYLE: Automatic
         ENABLE_PREVIEWS: YES
         SUPPORTS_MACCATALYST: NO
@@ -100,7 +105,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app.share
         PRODUCT_NAME: ApexAgentShare
-        CODE_SIGN_ENTITLEMENTS: ApexAgentShare/ApexAgentShare.entitlements
+        # Clearable from the workflow, for the same reason as the app target.
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
@@ -123,7 +128,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.apexagent.app.widget
         PRODUCT_NAME: ApexAgentWidget
-        CODE_SIGN_ENTITLEMENTS: ApexAgentWidget/ApexAgentWidget.entitlements
+        # Clearable from the workflow, for the same reason as the app target.
         CODE_SIGN_STYLE: Automatic
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
