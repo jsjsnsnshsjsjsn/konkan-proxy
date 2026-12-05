@@ -242,6 +242,13 @@ enum AgentRunState: Sendable, Equatable {
         }
     }
 
+    /// `awaitingApproval` carries a request id, so a plain `==` check does not
+    /// compile — this is the readable equivalent.
+    var isAwaitingApproval: Bool {
+        if case .awaitingApproval = self { return true }
+        return false
+    }
+
     /// Stable identifier written into the shared `RunSnapshot`. Must stay in
     /// sync with `RunSnapshot.phaseLabel` (Shared/RunSnapshot.swift).
     var phase: String {

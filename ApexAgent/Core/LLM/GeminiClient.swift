@@ -364,14 +364,18 @@ struct GeminiClient: LLMClient {
                 }
             ]]
             switch request.toolChoice {
-            case .none:
-                payload["toolConfig"] = ["functionCallingConfig": ["mode": "NONE"]]
-            case .required:
-                payload["toolConfig"] = ["functionCallingConfig": ["mode": "ANY"]]
-            case .tool(let name):
-                payload["toolConfig"] = ["functionCallingConfig": ["mode": "ANY", "allowedFunctionNames": [name]]]
-            case .auto, nil:
+            case .some(.none):
+                // Gemini has no "no tools" switch; omit the declaration.
                 break
+            case .some(.required):
+                config["functionCallingConfig"] = ["mode": "ANY"]
+            case .some(.tool(let name)):
+                config["functionCallingConfig"] = [
+                    "mode": "ANY",
+                    "allowedFunctionNames": [name]
+                ]
+            case .some(.auto), .none:
+                config["functionCallingConfig"] = ["mode": "AUTO"]
             }
         }
 

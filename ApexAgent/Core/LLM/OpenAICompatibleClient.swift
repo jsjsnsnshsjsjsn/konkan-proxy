@@ -198,10 +198,14 @@ struct OpenAICompatibleClient: LLMClient {
                 ] as [String: Any]
             }
             switch request.toolChoice {
-            case .none: payload["tool_choice"] = "none"
-            case .required: payload["tool_choice"] = "required"
-            case .tool(let name): payload["tool_choice"] = ["type": "function", "function": ["name": name]]
-            case .auto, nil: payload["tool_choice"] = "auto"
+            case .some(.none):
+                payload["tool_choice"] = "none"
+            case .some(.required):
+                payload["tool_choice"] = "required"
+            case .some(.tool(let name)):
+                payload["tool_choice"] = ["type": "function", "function": ["name": name]]
+            case .some(.auto), .none:
+                payload["tool_choice"] = "auto"
             }
         }
 

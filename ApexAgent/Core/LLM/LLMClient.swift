@@ -8,7 +8,7 @@
 
 import Foundation
 
-public protocol LLMClient: Sendable {
+protocol LLMClient: Sendable {
     var provider: LLMProvider { get }
     /// Streams a turn. Implementations must emit `.toolCallStarted` before the
     /// first `.toolCallArgumentsDelta` for that call, and `.completed` exactly
@@ -18,9 +18,9 @@ public protocol LLMClient: Sendable {
     func complete(_ request: LLMRequest) async throws -> (ChatMessage, TokenUsage)
 }
 
-public enum LLMClientFactory {
+enum LLMClientFactory {
 
-    public static func make(provider: LLMProvider, secrets: KeychainManager) async throws -> LLMClient {
+    static func make(provider: LLMProvider, secrets: KeychainManager) async throws -> LLMClient {
         switch provider {
         case .anthropic:
             guard let key = await secrets.value(for: .anthropic), !key.isEmpty else {

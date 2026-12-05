@@ -229,7 +229,12 @@ final actor GitHubIPAService {
             return []
         }
 
-        let branch = ref ?? (try? await inspectRepository(owner: owner, repo: repo))?.defaultBranch ?? "main"
+        let branch: String
+        if let ref, !ref.isEmpty {
+            branch = ref
+        } else {
+            branch = (try? await inspectRepository(owner: owner, repo: repo))?.defaultBranch ?? "main"
+        }
         let (object, _) = try await request("repos/\(owner)/\(repo)/git/trees/\(branch)?recursive=1")
         guard let dict = object as? [String: Any], let tree = dict["tree"] as? [[String: Any]] else {
             return []
@@ -281,6 +286,8 @@ final actor GitHubIPAService {
     struct CommitResult: Sendable {
         var sha: String
         var htmlURL: String
+        /// Branch the commit landed on — callers report this to the model.
+        var branch: String
     }
 
     /// Atomic multi-file commit via the Git Data API.
@@ -357,7 +364,7 @@ final actor GitHubIPAService {
                                   ]))
         }
 
-        return CommitResult(sha: commitSHA, htmlURL: htmlURL)
+        return CommitResult(sha: commitSHA, htmlURL: htmlURL, branch: branch)
     }
 
     @discardableResult

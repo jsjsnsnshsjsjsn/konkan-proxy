@@ -366,6 +366,9 @@ enum LocalInterpreter {
         guard (try? code.write(to: file, atomically: true, encoding: .utf8)) != nil else { return nil }
         defer { try? FileManager.default.removeItem(at: file) }
 
+        // `Process` does not exist on iOS — this whole helper is compiled out
+        // above. It exists only so the same file can be unit-tested on macOS.
+        #if canImport(Darwin) && !os(iOS)
         let process = Process()
         let stdout = Pipe()
         let stderr = Pipe()
@@ -402,5 +405,8 @@ enum LocalInterpreter {
             stderr: String(data: errData, encoding: .utf8) ?? "",
             exitCode: Int(process.terminationStatus)
         )
+        #else
+        return nil
+        #endif
     }
 }

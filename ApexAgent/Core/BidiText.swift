@@ -67,6 +67,11 @@ enum BidiText {
         containsRTLScript(text) ? .trailing : .leading
     }
 
+    /// `VStack`/`HStack` take a `HorizontalAlignment`, not a full `Alignment`.
+    static func horizontalAlignment(for text: String) -> HorizontalAlignment {
+        containsRTLScript(text) ? .trailing : .leading
+    }
+
     // MARK: - Isolation
 
     /// Wraps every run of LTR-significant tokens (URLs, paths, versions,

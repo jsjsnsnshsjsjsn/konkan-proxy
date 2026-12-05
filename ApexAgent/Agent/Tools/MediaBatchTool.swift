@@ -117,12 +117,14 @@ struct MediaBatchTool: AgentTool {
                                 ?? String(observation.observation.prefix(1_200)))
             }
 
+            // Argument order must follow ToolResult.init: displaySummary comes
+            // before usage/usd.
             return ToolResult(
                 content: sections.joined(separator: "\n"),
                 isError: failures.count == report.observations.count && !report.observations.isEmpty,
+                displaySummary: "Analysed \(report.attachmentsProcessed) items in \(Int(report.duration))s",
                 usage: report.usage,
-                usd: report.usd,
-                displaySummary: "Analysed \(report.attachmentsProcessed) items in \(Int(report.duration))s"
+                usd: report.usd
             )
         } catch let error as BatchMediaProcessor.BudgetExceeded {
             return .failure(error.localizedDescription,

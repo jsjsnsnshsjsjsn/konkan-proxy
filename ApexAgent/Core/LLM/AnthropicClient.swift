@@ -188,14 +188,16 @@ struct AnthropicClient: LLMClient {
         ]
         if !request.tools.isEmpty {
             payload["tools"] = request.tools.map(Self.encodeTool)
+            // Optional<ToolChoice>: unwrap first, otherwise `case .none` binds
+            // to the *optional* and the enum's `.none` case is never matched.
             switch request.toolChoice {
-            case .none:
+            case .some(.none):
                 payload["tool_choice"] = ["type": "none"]
-            case .required:
+            case .some(.required):
                 payload["tool_choice"] = ["type": "any"]
-            case .tool(let name):
+            case .some(.tool(let name)):
                 payload["tool_choice"] = ["type": "tool", "name": name]
-            case .auto, nil:
+            case .some(.auto), .none:
                 break
             }
         }

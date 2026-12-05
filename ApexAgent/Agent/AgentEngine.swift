@@ -683,7 +683,7 @@ final class AgentEngine {
     /// Map-reduce compression: old turns → one summary block. Keeps the last
     /// four messages verbatim so the immediate task state survives.
     private func compressHistory(aggressive: Bool = false) async {
-        guard history.count > 6, let client else { return }
+        guard history.count > 6, self.client != nil else { return }
         let keep = aggressive ? 2 : 4
         let head = Array(history.prefix(max(0, history.count - keep - 1)))
         let tail = Array(history.suffix(keep))
@@ -770,8 +770,11 @@ final class AgentEngine {
 
         // Mirror artifacts into the vault index.
         for artifact in artifacts where artifact.createdAt > Date().addingTimeInterval(-600) {
+            // #Predicate can only capture simple values, not a struct member
+            // expression, so hoist the name into a local first.
+            let artifactName = artifact.fileName
             let exists = (try? context.fetch(FetchDescriptor<ArtifactRecord>(
-                predicate: #Predicate { $0.fileName == artifact.fileName }
+                predicate: #Predicate<ArtifactRecord> { $0.fileName == artifactName }
             )).isEmpty == false) ?? false
             guard !exists else { continue }
             let record = ArtifactRecord(

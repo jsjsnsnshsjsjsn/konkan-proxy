@@ -87,8 +87,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      performFetchWithCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
         Task {
-            let imported = await AppContainer.shared.importer.importPending()
-            completionHandler(imported.isEmpty ? .noData : .newData)
+            let before = AppContainer.shared.importer.pendingCount
+            await AppContainer.shared.importer.importPending()
+            completionHandler(before > 0 ? .newData : .noData)
         }
     }
 

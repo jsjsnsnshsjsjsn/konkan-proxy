@@ -259,7 +259,7 @@ struct GitHubTool: AgentTool {
                     workflowFile: ToolArgs.string(call, "workflow_file") ?? "build-ipa.yml",
                     scheme: ToolArgs.string(call, "scheme"),
                     progress: { message in context.progress(message) },
-                    wait: ToolArgs.bool(call, "wait", default: true)
+                    shouldWait: ToolArgs.bool(call, "wait", default: true)
                 )
                 context.emit(LiveUpdate(kind: .terminal(text: build.logTail, stream: .stdout)))
 
@@ -275,7 +275,7 @@ struct GitHubTool: AgentTool {
                 }
                 return ToolResult(
                     content: build.summary,
-                    isError: build.conclusion == .failure,
+                    isError: build.conclusion == GitHubIPAService.WorkflowConclusion.failure,
                     artifacts: artifacts,
                     displaySummary: "Build \(build.conclusion?.rawValue ?? build.status)"
                 )

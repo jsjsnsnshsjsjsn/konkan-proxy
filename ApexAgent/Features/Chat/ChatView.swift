@@ -289,7 +289,7 @@ struct ChatView: View {
                 Text("ApexAgent")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Theme.Palette.brassSoft)
-                StatusChip(text: stateLabel, tone: engine.state == .awaitingApproval ? .amber : .teal)
+                StatusChip(text: stateLabel, tone: engine.state.isAwaitingApproval ? .amber : .teal)
             }
 
             if let plan = engine.plan {
@@ -505,7 +505,10 @@ struct ChatView: View {
         Haptics.impact(.medium)
 
         // Persist the user message immediately so the transcript reflows now.
-        let conversation = ensureConversation()
+        guard let conversation = ensureConversation() else {
+            Haptics.error()
+            return
+        }
         let sequence = (conversation.messages.map(\.sequence).max() ?? -1) + 1
         let userMessage = StoredMessage(role: .user, text: prompt, sequence: sequence)
         userMessage.conversation = conversation

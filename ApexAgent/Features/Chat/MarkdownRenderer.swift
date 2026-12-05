@@ -25,7 +25,7 @@ struct MarkdownRenderer: View {
     private var blocks: [MDBlock] { MarkdownParser.parse(markdown) }
 
     var body: some View {
-        VStack(alignment: BidiText.frameAlignment(for: markdown), spacing: 10) {
+        VStack(alignment: BidiText.horizontalAlignment(for: markdown), spacing: 10) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
             }
