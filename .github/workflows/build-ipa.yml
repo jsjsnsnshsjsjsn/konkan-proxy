@@ -202,6 +202,26 @@ jobs:
           fi
           echo "app=$APP"
 
+          # Assert the version stamp actually reached the bundle. A literal in a
+          # hand-written Info.plist is copied verbatim, so xcodebuild's
+          # MARKETING_VERSION / CURRENT_PROJECT_VERSION only take effect if the
+          # plist contains the $(...) reference. Without this check every .ipa
+          # silently shipped as 1.0.0 (1): ESign then reports "Unable to
+          # Install" and iOS keeps the cached home-screen icon.
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" > /tmp/actual_build
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist" > /tmp/actual_version
+          ACTUAL_BUILD=$(cat /tmp/actual_build)
+          ACTUAL_VERSION=$(cat /tmp/actual_version)
+          echo "bundle version $ACTUAL_VERSION ($ACTUAL_BUILD)"
+          if [ "$ACTUAL_BUILD" != "${{ steps.stamp.outputs.build }}" ]; then
+            echo "::error::CFBundleVersion is '$ACTUAL_BUILD', expected '${{ steps.stamp.outputs.build }}'. The Info.plist does not use \$(CURRENT_PROJECT_VERSION), so every download would share one identity and re-installing would fail."
+            exit 1
+          fi
+          if [ "$ACTUAL_VERSION" != "${{ steps.stamp.outputs.version }}" ]; then
+            echo "::error::CFBundleShortVersionString is '$ACTUAL_VERSION', expected '${{ steps.stamp.outputs.version }}'."
+            exit 1
+          fi
+
           # Strips signature residue, normalises every Info.plist to XML,
           # restores execute bits, writes a deterministic archive — then
           # verifies the result and fails the job if the layout is wrong.
