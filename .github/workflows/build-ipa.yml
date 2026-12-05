@@ -52,7 +52,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
   # Only used to post compile errors back onto the PR — see "Report build
   # errors" below. Reading job logs through the API requires blob storage that
   # some networks block, so the workflow reports into the PR instead.
@@ -191,6 +191,44 @@ jobs:
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 30
+
+      # Artifacts need a GitHub login to download, and they expire. A rolling
+      # pre-release gives a stable, public, direct link that any browser can
+      # fetch — which is what you actually want when sideloading.
+      - name: Publish to rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="ipa-latest"
+          IPA=$(ls dist/*.ipa | head -n1)
+          SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" \
+              --prerelease \
+              --target "${{ github.sha }}" \
+              --title "ApexAgent — latest unsigned build" \
+              --notes "Rolling unsigned .ipa, rebuilt from every successful commit.
+
+          Install with TrollStore, or re-sign with AltStore / Sideloadly / ESign.
+          No Apple Developer account is required.
+
+          The archive is verified by \`deploy/ipa-shim.py\` before upload."
+          fi
+
+          gh release upload "$TAG" "$IPA" --clobber
+          gh release edit "$TAG" --target "${{ github.sha }}" \
+            --notes "Rolling unsigned .ipa for commit \`$SHA\`.
+
+          **Download:** see the Assets below.
+          Install with TrollStore, or re-sign with AltStore / Sideloadly / ESign.
+
+          Verified by \`deploy/ipa-shim.py\`: Payload-only layout, XML plists,
+          executable bits intact." || true
+
+          echo "### Release" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Report build errors
         if: failure()
