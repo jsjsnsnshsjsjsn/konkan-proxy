@@ -1,0 +1,183 @@
+//
+//  AppContainer.swift
+//  ApexAgent
+//
+//  Composition root. Everything is constructed once and shared through the
+//  SwiftUI environment, which keeps views free of dependencies and makes the
+//  graph testable.
+//
+
+import Foundation
+import SwiftData
+import SwiftUI
+import Observation
+
+// MARK: - Persistence
+
+enum Persistence {
+
+    static let schema = Schema([
+        Conversation.self,
+        StoredMessage.self,
+        MemoryRecord.self,
+        ArtifactRecord.self,
+        SpendRecord.self
+    ])
+
+    /// Shared container. Falls back to an in-memory store if the on-disk store
+    /// cannot be opened (e.g. a schema change during development) so the app
+    /// degrades gracefully instead of crashing on launch.
+    static let container: ModelContainer = {
+        let configuration = ModelConfiguration(
+            "ApexAgent",
+            schema: schema,
+            isStoredInMemoryOnly: false,
+            allowsSave: true,
+            groupContainer: .identifier(SharedConstants.appGroupID),
+            cloudKitDatabase: .none
+        )
+        do {
+            return try ModelContainer(for: schema, configurations: [configuration])
+        } catch {
+            assertionFailure("Persistent store failed to open: \(error)")
+            let memory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            return try! ModelContainer(for: schema, configurations: [memory])
+        }
+    }()
+
+    /// Convenience for tools that need their own context.
+    @MainActor
+    static func memoryStore() -> MemoryStore {
+        MemoryStore(context: ModelContext(container))
+    }
+}
+
+// MARK: - Container
+
+@MainActor
+@Observable
+final class AppContainer {
+
+    static let shared: AppContainer = AppContainer()
+
+    // Services
+    let settings: AppSettings
+    let secrets: KeychainManager
+    let transcriber: SpeechTranscriber
+    let selfHosted: SelfHostedClient
+    let media: BatchMediaProcessor
+    let files: FileFactory
+    let github: GitHubIPAService
+    let browser: BrowserAutomationService
+    let engine: AgentEngine
+    let importer: SharedBatchImporter
+    let estimator: SpendLedger
+
+    var modelContainer: ModelContainer { Persistence.container }
+
+    /// The conversation currently open. Owned here so the Share Extension
+    /// import and the deep link both know where to drop attachments.
+    var activeConversationID: String?
+
+    private init() {
+        let settings = AppSettings.shared
+        let secrets = KeychainManager.shared
+        let transcriber = SpeechTranscriber()
+        let selfHosted = SelfHostedClient(secrets: secrets)
+        let media = BatchMediaProcessor(settings: settings, secrets: secrets,
+                                        selfHosted: selfHosted, transcriber: transcriber)
+        let files = FileFactory(settings: settings, selfHosted: selfHosted)
+        let github = GitHubIPAService(secrets: secrets)
+        let browser = BrowserAutomationService(secrets: secrets, settings: settings, selfHosted: selfHosted)
+        let estimator = SpendLedger(container: Persistence.container)
+
+        self.settings = settings
+        self.secrets = secrets
+        self.transcriber = transcriber
+        self.selfHosted = selfHosted
+        self.media = media
+        self.files = files
+        self.github = github
+        self.browser = browser
+        self.estimator = estimator
+        self.importer = SharedBatchImporter(settings: settings)
+
+        let engine = AgentEngine(
+            settings: settings,
+            secrets: secrets,
+            memory: nil,
+            media: media,
+            files: files,
+            github: github,
+            browser: browser
+        )
+        engine.onSpend = { model, provider, usage, role, conversationID in
+            estimator.record(model: model, provider: provider, usage: usage,
+                             phase: role, conversationID: conversationID)
+        }
+        self.engine = engine
+    }
+
+    /// Wires the memory store once the model context exists (called by RootView).
+    func attachMemory() {
+        guard engine.memoryStore == nil else { return }
+        engine.attachMemory(Persistence.memoryStore())
+    }
+
+    /// Handles `apexagent://import?id=…`.
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme == SharedConstants.urlScheme else { return }
+        Task {
+            await importer.importPending()
+        }
+    }
+}
+
+// MARK: - Spend ledger
+
+/// Reads and writes the API spend ledger so the Settings screen can show
+/// today / month-to-date against the user's budget.
+@MainActor
+@Observable
+final class SpendLedger {
+
+    private let context: ModelContext
+
+    private(set) var today: Double = 0
+    private(set) var monthToDate: Double = 0
+    private(set) var allTime: Double = 0
+    private(set) var recentTurns: [SpendRecord] = []
+
+    init(container: ModelContainer) {
+        self.context = ModelContext(container)
+        refresh()
+    }
+
+    func refresh() {
+        guard let records = try? context.fetch(FetchDescriptor<SpendRecord>(
+            sortBy: [SortDescriptor(\.createdAt, order: .reverse)]
+        )) else { return }
+
+        today = SpendRecord.today(records)
+        monthToDate = SpendRecord.monthToDate(records)
+        allTime = records.reduce(0) { $0 + $1.usd }
+        recentTurns = Array(records.prefix(12))
+    }
+
+    func record(model: String, provider: LLMProvider, usage: TokenUsage,
+                phase: AgentModelRole, conversationID: String?) {
+        let usd = ModelPricing.forModel(model).cost(usage: usage)
+        guard usd > 0 else { return }
+        context.insert(SpendRecord(model: model, provider: provider, usage: usage,
+                                   usd: usd, phase: phase, conversationID: conversationID))
+        try? context.save()
+        refresh()
+    }
+
+    func clear() {
+        guard let records = try? context.fetch(FetchDescriptor<SpendRecord>()) else { return }
+        for record in records { context.delete(record) }
+        try? context.save()
+        refresh()
+    }
+}
