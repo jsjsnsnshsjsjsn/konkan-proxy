@@ -341,13 +341,11 @@ struct GeminiClient: LLMClient {
             contents.append(["role": role, "parts": parts])
         }
 
-        var payload: [String: Any] = [
-            "contents": contents,
-            "generationConfig": [
-                "temperature": request.temperature,
-                "maxOutputTokens": request.maxTokens
-            ]
+        var generationConfig: [String: Any] = [
+            "temperature": request.temperature,
+            "maxOutputTokens": request.maxTokens
         ]
+        var payload: [String: Any] = ["contents": contents]
 
         if !request.system.isEmpty {
             payload["systemInstruction"] = ["parts": [["text": request.system]]]
@@ -365,19 +363,21 @@ struct GeminiClient: LLMClient {
             ]]
             switch request.toolChoice {
             case .some(.none):
-                // Gemini has no "no tools" switch; omit the declaration.
-                break
+                // Gemini has no "no tools" switch; leave the mode unset.
+                generationConfig.removeValue(forKey: "functionCallingConfig")
             case .some(.required):
-                config["functionCallingConfig"] = ["mode": "ANY"]
+                generationConfig["functionCallingConfig"] = ["mode": "ANY"]
             case .some(.tool(let name)):
-                config["functionCallingConfig"] = [
+                generationConfig["functionCallingConfig"] = [
                     "mode": "ANY",
                     "allowedFunctionNames": [name]
                 ]
             case .some(.auto), .none:
-                config["functionCallingConfig"] = ["mode": "AUTO"]
+                generationConfig["functionCallingConfig"] = ["mode": "AUTO"]
             }
         }
+
+        payload["generationConfig"] = generationConfig
 
         return try? JSONSerialization.data(withJSONObject: payload)
     }

@@ -283,7 +283,9 @@ struct GitHubTool: AgentTool {
             case "workflow_status":
                 let runID = ToolArgs.int(call, "run_id", default: 0)
                 let status = try await service.workflowStatus(owner: owner, repo: try require(repo, "repo"), runID: runID)
-                return ToolResult(content: status.description, displaySummary: status.conclusion?.rawValue ?? status.status)
+                // RunDescriptor.conclusion is a raw GitHub string, not the enum.
+                return ToolResult(content: status.description,
+                                  displaySummary: status.conclusion ?? status.status)
 
             case "download_artifact":
                 let runID = ToolArgs.int(call, "run_id", default: 0)
