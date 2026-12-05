@@ -53,6 +53,10 @@ concurrency:
 
 permissions:
   contents: read
+  # Only used to post compile errors back onto the PR — see "Report build
+  # errors" below. Reading job logs through the API requires blob storage that
+  # some networks block, so the workflow reports into the PR instead.
+  pull-requests: write
 
 env:
   SCHEME_INPUT: ${{ github.event.inputs.scheme }}
@@ -188,12 +192,53 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      - name: Report build errors
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          echo "### Build failed" >> "$GITHUB_STEP_SUMMARY"
+          if [ ! -s build.log ]; then
+            echo "build.log is empty — xcodebuild failed before producing output." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # Swift diagnostics: "path:line:col: error: message"
+          grep -E "^[^ ]+\.swift:[0-9]+:[0-9]+: (error|warning): " build.log \
+            | sed -E 's|.*/(ApexAgent[^:]*\.swift):|\1:|' \
+            | sort -u > errors.txt || true
+
+          total=$(grep -cE ": error: " build.log || true)
+          echo "Found ${total:-0} error line(s), $(wc -l < errors.txt) unique diagnostic(s)." >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            echo '```'
+            head -n 120 errors.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            {
+              echo "### ❌ \`xcodebuild\` failed"
+              echo
+              echo "\`\`\`"
+              head -n 120 errors.txt
+              echo "\`\`\`"
+              echo
+              echo "Full log: the \`build-log\` artifact on [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})."
+            } > comment.md
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file comment.md || true
+          fi
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            errors.txt
           if-no-files-found: ignore
           retention-days: 7
 
