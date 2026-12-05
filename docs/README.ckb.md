@@ -12,6 +12,30 @@
 
 ---
 
+## ⬇️ داگرتنی فایلی ئامادە
+
+**لینکی ڕاستەوخۆ:**
+
+```
+https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/download/ipa-latest/ApexAgent-unsigned.ipa
+```
+
+یان لەم لاپەڕەیە: [https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/tag/ipa-latest](https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/tag/ipa-latest)
+
+| | |
+|---|---|
+| قەبارە | ١.٥ مێگابایت |
+| جۆر | `.ipa`ی بێ‌واژوو (unsigned) |
+| هەژماری Apple | **پێویست ناکات** (بۆ TrollStore) |
+| وەشان | iOS 17+ · iPhone و iPad |
+
+> ئەم فایلە لە هەر build ـێکی سەرکەوتووی `main` خۆکار نوێ دەکرێتەوە.
+> پێش بڵاوکردنەوە، `deploy/ipa-shim.py` پێکهاتەکەی پشکنیوە: تەنها `Payload/`، plist ـی XML، مۆدی execute.
+
+**چۆن دایبمەزرێنم؟** [بەشی ٤](#٤-دامەزراندن-لەسەر-ئامێر) ببینە.
+
+---
+
 ## ناوەڕۆک
 
 1. [پێش ئەوەی دەست پێ بکەیت](#١-پێش-ئەوەی-دەست-پێ-بکەیت)

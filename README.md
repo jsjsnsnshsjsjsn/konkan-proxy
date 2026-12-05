@@ -1,7 +1,10 @@
 # ApexAgent
 
 **ئاژەنتێکی سەربەخۆی iOS بۆ کارەکانت — بە زمانی کوردی و ئینگلیزی.**
-**→ [ڕێبەری کوردی (Sorani)](docs/README.ckb.md)**
+**→ [داگرتنی .ipa (v1.0.0)](https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/download/ipa-latest/ApexAgent-unsigned.ipa)** · [ڕێبەری کوردی (Sorani)](docs/README.ckb.md)
+
+> فایلی ئامادە: **[ApexAgent-unsigned.ipa](https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/download/ipa-latest/ApexAgent-unsigned.ipa)** — ١.٥ مێگابایت، بێ‌واژوو (بۆ TrollStore / AltStore / Sideloadly).
+> هەموو build ـێک خۆکار نوێ دەکرێتەوە: [releases/tag/ipa-latest](https://github.com/jsjsnsnshsjsjsn/konkan-proxy/releases/tag/ipa-latest)
 
 
 An autonomous, Bring-Your-Own-Key execution agent for **iPhone and iPad**, built with Swift 6, SwiftUI and SwiftData, shipped as a sideloadable `.ipa`.
