@@ -13,6 +13,8 @@ import SwiftUI
 import SwiftData
 import UserNotifications
 import BackgroundTasks
+// WidgetKit is kept for WidgetCenter.reloadAllTimelines(). The unsigned .ipa
+// embeds no widget extension, so the calls are guarded — see reloadWidgets().
 import WidgetKit
 
 @main
@@ -54,6 +56,19 @@ struct ApexAgentApp: App {
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
 
+    /// Refreshes widgets, but only when a widget extension is actually bundled.
+    ///
+    /// `WidgetCenter.shared.reloadAllTimelines()` on a bundle with no widget
+    /// extension is a no-op rather than a crash, but it is still a request for
+    /// a surface that does not exist. Checking first keeps the app honest about
+    /// what it ships — the unsigned .ipa deliberately carries no extensions.
+    static func reloadWidgets() {
+        guard Bundle.main.builtInPlugInsURL.map({
+            (try? FileManager.default.contentsOfDirectory(atPath: $0.path))?.isEmpty == false
+        }) ?? false else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
@@ -65,7 +80,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { _ in
-            WidgetCenter.shared.reloadAllTimelines()
+            Self.reloadWidgets()
         }
         return true
     }
@@ -156,7 +171,7 @@ enum BackgroundTaskRegistrar {
             let container = AppContainer.shared
             await container.importer.importPending()
             await container.engine.resumeIfInterrupted()
-            WidgetCenter.shared.reloadAllTimelines()
+            Self.reloadWidgets()
             task.setTaskCompleted(success: true)
         }
         task.expirationHandler = { work.cancel() }
