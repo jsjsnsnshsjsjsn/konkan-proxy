@@ -47,8 +47,12 @@ enum Persistence {
             schema: schema,
             isStoredInMemoryOnly: false,
             allowsSave: true,
-            // `nil` means "the app's own container", which needs no entitlement.
-            groupContainer: inSharedGroup ? .identifier(SharedConstants.appGroupID) : nil,
+            // `.none` means "the app's own container", which needs no
+            // entitlement. (The parameter is not Optional, so `nil` will not
+            // compile — a real error that cost a build.)
+            groupContainer: inSharedGroup
+                ? .identifier(SharedConstants.appGroupID)
+                : ModelConfiguration.GroupContainer.none,
             cloudKitDatabase: .none
         )
         do {
