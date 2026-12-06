@@ -1,0 +1,47 @@
+# ApexAgent web + the optional execution backend.
+#
+#   docker compose up -d
+#   open http://localhost:8080
+#
+# The backend gives the agent real code execution, a headless browser, document
+# extraction and PDF rendering. Without it the agent still works — it just says
+# which tools are missing instead of inventing results.
+
+services:
+
+  web:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      # Points the web app at the backend service below.
+      APEX_BACKEND_URL: http://backend:8000
+      APEX_BACKEND_TOKEN: ${APEX_TOKEN:-change-me-before-exposing-this}
+    volumes:
+      - vault:/data/vault
+      - state:/data/state
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    build: ../backend
+    environment:
+      APEX_TOKEN: ${APEX_TOKEN:-change-me-before-exposing-this}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
+    volumes:
+      - artifacts:/tmp/apex-artifacts
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 20s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  vault:
+  state:
+  artifacts:

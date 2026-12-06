@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>ApexAgent</title>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/css/app.css">
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════ sidebar ══════ -->
+<aside class="sidebar" id="sidebar">
+  <header class="brand">
+    <svg class="mark" viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <linearGradient id="brass" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#F7DE8A"/>
+          <stop offset=".55" stop-color="#C9A227"/>
+          <stop offset="1" stop-color="#806112"/>
+        </linearGradient>
+      </defs>
+      <path d="M50 12 L84 86 H16 Z" fill="url(#brass)"/>
+      <path d="M35 62 H65 M40 48 H60" stroke="#0B0D11" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+    <div>
+      <h1>ApexAgent</h1>
+      <p class="tagline">autonomous engineer</p>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Views">
+    <button class="nav-item active" data-view="chat" aria-current="page">
+      <span class="ico">◆</span> Chat
+    </button>
+    <button class="nav-item" data-view="files">
+      <span class="ico">▤</span> Files <span class="pill" id="file-count">0</span>
+    </button>
+    <button class="nav-item" data-view="settings">
+      <span class="ico">⚙</span> Settings
+    </button>
+  </nav>
+
+  <div class="side-foot">
+    <div class="status-line">
+      <span class="dot" id="status-dot"></span>
+      <span id="status-text">checking…</span>
+    </div>
+    <button class="ghost small" id="new-chat">New chat</button>
+  </div>
+</aside>
+
+<!-- ══════════════════════════════════════════════════════ main pane ═════ -->
+<main class="pane">
+
+  <!-- ── chat ─────────────────────────────────────────────────────────── -->
+  <section class="view active" id="view-chat">
+    <div class="thread" id="thread" aria-live="polite">
+      <div class="welcome" id="welcome">
+        <div class="welcome-mark">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <defs><linearGradient id="brass2" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#F7DE8A"/><stop offset="1" stop-color="#806112"/>
+            </linearGradient></defs>
+            <path d="M50 10 L86 88 H14 Z" fill="url(#brass2)"/>
+            <path d="M34 60 H66" stroke="#0B0D11" stroke-width="6" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <h2>What should I build?</h2>
+        <p class="muted">I search the live web, run real code, drive a browser, and hand you actual files.</p>
+        <div class="suggestions">
+          <button class="chip">Analyse the Kurdish tech market and write a PDF report</button>
+          <button class="chip">Build me a landing page for a coffee shop in Erbil</button>
+          <button class="chip">Compare three hosting providers with real prices</button>
+          <button class="chip">Plot the last decade of my CSV and explain the trend</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="composer" id="composer">
+      <div class="attachments" id="attachments"></div>
+      <div class="composer-row">
+        <textarea id="prompt" rows="1" placeholder="Ask anything — or tell me to build it…"
+                  aria-label="Message" spellcheck="true"></textarea>
+        <button class="send" id="send" aria-label="Send">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l16-8-6 8 6 8z"/></svg>
+        </button>
+        <button class="stop hidden" id="stop" aria-label="Stop">■</button>
+      </div>
+      <div class="composer-meta">
+        <label class="toggle">
+          <input type="checkbox" id="auto-approve">
+          <span>Auto-approve risky actions</span>
+        </label>
+        <span class="spend" id="spend"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── files ────────────────────────────────────────────────────────── -->
+  <section class="view" id="view-files">
+    <header class="view-head">
+      <h2>Files &amp; artifacts</h2>
+      <p class="muted">Everything the agent produced, ready to download.</p>
+    </header>
+    <div class="file-grid" id="file-grid">
+      <p class="empty">No files yet. Ask for a report, a chart, or a whole project.</p>
+    </div>
+  </section>
+
+  <!-- ── settings ─────────────────────────────────────────────────────── -->
+  <section class="view" id="view-settings">
+    <header class="view-head">
+      <h2>Settings</h2>
+      <p class="muted">
+        Your key is stored in this browser only — it never touches the server's disk.
+      </p>
+    </header>
+
+    <div class="card">
+      <h3>Model provider</h3>
+      <div class="grid-2">
+        <label class="field">
+          <span>Provider</span>
+          <select id="provider">
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="google">Google (Gemini)</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="custom">Custom OpenAI-compatible</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Model</span>
+          <input id="model" list="model-list" placeholder="gpt-4o-mini">
+          <datalist id="model-list"></datalist>
+        </label>
+      </div>
+      <label class="field">
+        <span>API key</span>
+        <input id="api-key" type="password" placeholder="sk-…" autocomplete="off">
+      </label>
+      <label class="field" id="base-url-field" hidden>
+        <span>Base URL</span>
+        <input id="base-url" placeholder="https://api.example.com/v1">
+      </label>
+      <label class="field">
+        <span>Temperature <output id="temp-out">0.2</output></span>
+        <input id="temperature" type="range" min="0" max="1" step="0.05" value="0.2">
+      </label>
+      <div class="row">
+        <button class="primary" id="save-settings">Save</button>
+        <button class="ghost" id="test-key">Test key</button>
+        <button class="ghost" id="refresh-models" title="Ask the provider which models this key can use">↻</button>
+        <button class="ghost" id="clear-settings">Clear</button>
+      </div>
+      <div class="key-result hidden" id="key-result"></div>
+    </div>
+
+    <div class="card">
+      <h3>This deployment</h3>
+      <dl class="facts" id="facts"><dt>loading…</dt></dl>
+    </div>
+
+    <div class="card danger-card">
+      <h3>Memory</h3>
+      <p class="muted" id="memory-line">—</p>
+      <button class="ghost" id="forget">Forget everything</button>
+    </div>
+  </section>
+</main>
+
+<!-- ═══════════════════════════════════════════ approval sheet ══════════ -->
+<div class="scrim hidden" id="scrim"></div>
+<div class="sheet hidden" id="approval" role="dialog" aria-modal="true" aria-labelledby="approval-title">
+  <div class="sheet-grip"></div>
+  <h3 id="approval-title">Permission needed</h3>
+  <p class="sheet-summary" id="approval-summary"></p>
+  <pre class="sheet-detail" id="approval-detail"></pre>
+  <div class="sheet-note" id="approval-risk"></div>
+  <div class="row">
+    <button class="ghost" id="deny">Deny</button>
+    <button class="primary" id="approve">Approve</button>
+  </div>
+</div>
+
+<div class="toast-stack" id="toasts" aria-live="assertive"></div>
+
+<script src="/static/js/markdown.js"></script>
+<script src="/static/js/providers.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+# ApexAgent web — runtime dependencies
+#
+# Five packages, all pure Python wheels. No node_modules, no CDN fetch at boot:
+# `pip install -r requirements.txt && uvicorn app.main:app` is the whole install.
+
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+jinja2==3.1.5
+httpx==0.28.1
+python-multipart==0.0.20
+
+# Tests
+pytest==8.3.4
