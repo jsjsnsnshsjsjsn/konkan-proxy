@@ -27,6 +27,8 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>MinimumOSVersion</key>
+	<string>17.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UILaunchScreen</key>
@@ -78,10 +80,12 @@
 	<string>ApexAgent transcribes your voice into the prompt and can transcribe attached videos on-device.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>ApexAgent can capture a photo to attach to a task.</string>
-	<key>NSSupportsLiveActivities</key>
-	<true/>
-	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
-	<true/>
+	<!--
+	  NSSupportsLiveActivities / …FrequentUpdates belong to the widget extension
+	  (ApexAgentWidget/Info.plist). The unsigned .ipa embeds no extensions, so
+	  advertising them here would tell iOS to expect a WidgetKit extension that
+	  is not in the bundle. They return with the extension.
+	-->
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>fetch</string>
