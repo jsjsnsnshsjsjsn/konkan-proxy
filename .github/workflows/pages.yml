@@ -1,0 +1,49 @@
+# Publishes web/standalone/index.html to GitHub Pages.
+#
+# The whole app is one file, so "deployment" is copying it. That is the point:
+# a link you can open on any device, with no server to be misconfigured, no ipa
+# to sign, and nothing that expires after seven days.
+#
+#   https://<owner>.github.io/<repo>/
+
+name: Publish the web app
+
+on:
+  push:
+    branches: [main]
+    paths: ['web/standalone/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble the site
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          cp web/standalone/index.html _site/index.html
+          # A 404 that redirects keeps deep links working on Pages.
+          cp web/standalone/index.html _site/404.html
+          echo "built $(wc -c < _site/index.html) bytes"
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
