@@ -142,14 +142,16 @@
       payload.toolConfig = { functionCallingConfig: { mode: 'AUTO' } };
     }
 
-    // The key travels in a header, not a query parameter: AI Studio now issues
-    // authorization keys ("AQ.…") and only the header path carries them.
+    // Exactly one credential, in x-goog-api-key. Adding Authorization: Bearer
+    // alongside it makes Google's front end treat the API key as an OAuth
+    // token and answer 401 ACCESS_TOKEN_TYPE_UNSUPPORTED — the key is fine,
+    // the request is malformed. AI Studio only issues "AQ." auth keys now,
+    // so this path has to be exactly right.
     const response = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': apiKey,
-        Authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify(payload),
     });
@@ -394,7 +396,7 @@
 
     if (provider === 'google' || provider === 'gemini') {
       const response = await fetch(`${ENDPOINTS.google}?pageSize=200`, {
-        headers: { 'x-goog-api-key': key, Authorization: `Bearer ${key}` },
+        headers: { 'x-goog-api-key': key },
       });
       const body = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(explain(response.status, body, 'Gemini', ''));

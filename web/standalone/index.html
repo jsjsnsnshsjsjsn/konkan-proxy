@@ -244,15 +244,21 @@ button.pill.pri:hover{filter:brightness(1.08)}
 button.pill.gh{border:1px solid var(--line);background:transparent;color:var(--t2)}
 button.pill.gh:hover{border-color:var(--t3);color:var(--t1)}
 
+/* Kurdish first: the box is RTL, and only the Latin fragments (status codes,
+   header names, model ids) are isolated LTR so they keep their order. */
 #verdict{
   margin-top:12px;padding:11px 13px;border-radius:var(--rs);
   border:1px solid var(--line);background:var(--s2);
-  font-size:12px;line-height:1.6;direction:ltr;text-align:left;unicode-bidi:isolate;
+  font-size:12px;line-height:1.7;direction:rtl;text-align:right;
+  white-space:pre-line;overflow-wrap:anywhere;
 }
+#verdict code{unicode-bidi:isolate;direction:ltr;font-family:var(--mono);
+  padding:1px 4px;border-radius:3px;background:rgba(255,255,255,.07)}
 #verdict.ok{border-color:rgba(63,185,80,.42);background:rgba(63,185,80,.07);color:#A8DDB0}
 #verdict.bad{border-color:rgba(248,81,73,.42);background:rgba(248,81,73,.07);color:#F5B0AC}
 #verdict b{color:#fff}
 #verdict .fix{display:block;margin-top:7px;padding-top:7px;border-top:1px solid rgba(255,255,255,.1);color:var(--t2)}
+#verdict .copy{margin-top:9px;font-size:11px;padding:5px 11px}
 
 /* ─── approval sheet ─────────────────────────────────────────────────── */
 .approve{
@@ -530,24 +536,65 @@ function geminiModel(m) {
   return n || 'gemini-3.8-flash';
 }
 
+/* Google answers with a machine-readable reason inside details[]. That reason is
+   the only thing that separates "your key is fine but you sent it the wrong
+   way" from "your key is damaged". Both arrive as 401, so the status code
+   alone is not enough to give anyone a useful instruction. */
+function reasonOf(body) {
+  const p = typeof body === 'string' ? safeJSON(body) : (body || {});
+  const details = (p.error && p.error.details) || p.details || [];
+  for (const d of details) if (d && d.reason) return String(d.reason);
+  return '';
+}
+
 function explain(status, body, provider, model) {
-  const text = typeof body === 'string' ? body : JSON.stringify(body || {});
-  const low = text.toLowerCase();
+  const raw = typeof body === 'string' ? body : JSON.stringify(body || {});
+  const low = String(raw).toLowerCase();
+  const reason = reasonOf(body).toUpperCase();
+
+  // ── 401: the key was not accepted ──────────────────────────────────────────
+  if (status === 401) {
+    if (reason === 'ACCESS_TOKEN_TYPE_UNSUPPORTED' || reason === 'API_KEY_SERVICE_BLOCKED')
+      return 'کلیلەکە بە شێوەی OAuth نێردراوە، نەک وەک API key (401 <code>' + esc(reason) + '</code>).\n' +
+             'ئەمە کێشەی کۆدە، نەک کلیل. ئەم وەشانە چاککراوە — پەڕەکە نوێ بکەرەوە (Ctrl+Shift+R).';
+    if (low.includes('api key not valid') || reason === 'API_KEY_INVALID')
+      return 'Google دەڵێت کلیلەکە نادروستە (401). سێ هۆکار:\n' +
+             '١. کلیلەکە تەواو کۆپی نەکراوە — لە AI Studio «Copy key» دابگرە، نەک لە لیستەکە.\n' +
+             '٢. مۆدێلەکە بەسەرچووە و Google بە 401 دەیشاردێتەوە — دوگمەی ↻ دابگرە و مۆدێلێکی نوێ هەڵبژێرە (<code>gemini-3.8-flash</code>).\n' +
+             '٣. کلیلەکە لە پرۆژەیەکی کۆنە — کلیلێکی نوێ لە پرۆژەیەکی نوێ دروست بکە.';
+    return 'کلیلەکە ڕەتکرایەوە (401). لە AI Studio کلیلەکە بسڕەوە و بە «Copy key» کلیلێکی نوێ بکە.';
+  }
+
+  // ── 403: the key was recognised but not allowed ────────────────────────────
+  if (status === 403) {
+    if (low.includes('leaked') || low.includes('reported as leaked'))
+      return 'ئەم کلیلە وەک دزەپێکراو نیشان کراوە و لەلایەن Google سڕاوەتەوە (403).\n' +
+             'کلیلێکی نوێ دروست بکە — ئەمەی پێشوو لە چاتدا بڵاو بووەتەوە.';
+    if (low.includes('has not been used in project') || low.includes('service_disabled') || low.includes('is disabled'))
+      return 'API ـەکە بۆ ئەم پرۆژەیە کراوە نییە (403).\n' +
+             'لە Cloud Console بڕۆ: APIs & Services → Enable APIs → «Generative Language API» چالاک بکە.';
+    if (reason === 'API_KEY_SERVICE_BLOCKED')
+      return 'کلیلەکە بۆ API ـێکی تر بەستراوەتەوە (403).\n' +
+             'لە Cloud Console → Credentials → کلیلەکە → API restrictions: «Gemini API» هەڵبژێرە.';
+    if (low.includes('referer') || low.includes('referrer') || low.includes('ip address'))
+      return 'کلیلەکە بەستراوەتەوە بە ناونیشانێکی دیاریکراو (403).\n' +
+             'لە Cloud Console → Credentials → Application restrictions: «None» بکە.';
+    return 'کلیلەکە ناسرایەوە بەڵام مۆڵەتی نییە (403). API ـەکە لە پرۆژەکەت چالاک بکە.';
+  }
+
+  // ── other statuses ─────────────────────────────────────────────────────────
   if (status === 400 && low.includes('api key'))
     return 'کلیلەکە ڕەتکرایەوە (400). لە AI Studio لیست کلیلی کورتکراوە پیشان دەدات — «Copy key» بەکاربهێنە.';
-  if (status === 401 || status === 403)
-    return 'کلیلەکە ڕەتکرایەوە (' + status + '). بزانە چالاکە و API ـەکە بۆ پرۆژەکەی کراوەتەوە.';
   if (status === 404)
-    return 'مۆدێلی «' + model + '» نەدۆزرایەوە (404). دوگمەی ↻ دابگرە بۆ لیستی ڕاست.';
+    return 'مۆدێلی <code>' + esc(model) + '</code> نەدۆزرایەوە (404). دوگمەی ↻ دابگرە بۆ لیستی ڕاست.';
   if (status === 429)
-    return 'زۆر داواکاری (429). کەمێک چاوەڕێ بکە.';
+    return 'زۆر داواکاری (429). کەمێک چاوەڕێ بکە یان مۆدێلێکی کەمتر بەکارهێنراو هەڵبژێرە.';
   if (status >= 500) return 'دابینکەر کێشەی هەیە (' + status + '). دواتر تاقی بکەوە.';
-  try {
-    const p = typeof body === 'string' ? JSON.parse(body) : body;
-    const m = (p && p.error && (p.error.message || p.error)) || (p && p.message);
-    if (m) return String(m);
-  } catch (e) { /* not json */ }
-  return provider + ' → ' + status + ': ' + text.slice(0, 220);
+
+  const p = typeof body === 'string' ? safeJSON(body) : body;
+  const m = (p && p.error && (p.error.message || p.error)) || (p && p.message);
+  if (m && typeof m === 'string') return m;
+  return esc(provider) + ' → ' + status + ': ' + esc(String(raw).slice(0, 220));
 }
 
 async function complete(cfg) {
@@ -595,7 +642,10 @@ async function callGemini({ model, key, messages, tools, maxTokens, temperature 
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key, Authorization: 'Bearer ' + key },
+    // ONE credential only. Sending a Bearer header to the native Gemini endpoint
+    // makes Google treat the API key as an OAuth token and answer 401
+    // ACCESS_TOKEN_TYPE_UNSUPPORTED. AQ. keys never went through this path.
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
     body: JSON.stringify(payload),
   });
   const body = await res.json().catch(() => ({}));
@@ -741,7 +791,7 @@ async function listModels({ provider, apiKey, baseUrl }) {
 
   if (provider === 'google') {
     const res = await fetch(BASE.google + '/models?pageSize=200',
-      { headers: { 'x-goog-api-key': key, Authorization: 'Bearer ' + key } });
+      { headers: { 'x-goog-api-key': key } });
     const body = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(explain(res.status, body, 'Gemini', ''));
     return (body.models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
@@ -1215,10 +1265,23 @@ $('test').addEventListener('click', async () => {
       (r.text ? '<br>وەڵام: «' + esc(r.text.trim().slice(0, 60)) + '»' : ''));
     checkDot();
   } catch (e) {
-    verdict('bad', '<b>شکست.</b> ' + esc(e.message) +
-      '<span class="fix">ئەگەر «Failed to fetch» بێت: دابینکەرەکە CORS ڕێگە نادات. ' +
-      'Google Gemini پێی ڕێگە دەدات؛ OpenAI نادات. یان بلۆکەری ڕیکلام/پارێزەرەکەت دابخە.</span>');
+    // Long, multi-line diagnoses used to be crammed into a span. Give the
+    // message room, a copy button, and the actual raw error underneath, so
+    // the user can hand it back verbatim instead of paraphrasing it.
+    const msg = String(e.message || e);
+    verdict('bad', '<b>شکست.</b>\n' + msg +
+      (/failed to fetch|networkerror|load failed/i.test(msg)
+        ? '\n\n<code>Failed to fetch</code> واتە داواکارییەکە نەگەیشتە دابینکەر. ' +
+          'Google Gemini CORS ڕێگە پێدەدات؛ OpenAI نادات. ' +
+          'یان پارێزەر/بلۆکەری ڕیکلام دایبخە.'
+        : '') +
+      '\n<button class="pill gh copy" id="copy-err">کۆپیکردنی هەڵە</button>');
     checkDot();
+    const btn = $('copy-err');
+    if (btn) btn.addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(msg); btn.textContent = 'کۆپی کرا ✓'; }
+      catch (err) { btn.textContent = 'کۆپی نەکرا'; }
+    });
   }
 });
 
