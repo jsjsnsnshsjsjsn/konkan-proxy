@@ -52,22 +52,30 @@ struct ApexAgentApp: App {
     }
 }
 
+// MARK: - Widget refresh
+
+enum WidgetRefresh {
+
+    /// Refreshes widget timelines, but only when a widget extension is actually
+    /// bundled with the app.
+    ///
+    /// `WidgetCenter.shared.reloadAllTimelines()` with no widget extension is a
+    /// no-op rather than a crash, but it is still a request for a surface that
+    /// does not exist. Checking first keeps the app honest about what it ships:
+    /// the unsigned .ipa deliberately carries no extensions, because each one
+    /// needs its own registered App ID and a free-ID re-sign cannot cover them.
+    static func reloadIfBundled() {
+        guard let plugins = Bundle.main.builtInPlugInsURL,
+              let contents = try? FileManager.default.contentsOfDirectory(atPath: plugins.path),
+              !contents.isEmpty
+        else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+}
+
 // MARK: - App delegate
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-
-    /// Refreshes widgets, but only when a widget extension is actually bundled.
-    ///
-    /// `WidgetCenter.shared.reloadAllTimelines()` on a bundle with no widget
-    /// extension is a no-op rather than a crash, but it is still a request for
-    /// a surface that does not exist. Checking first keeps the app honest about
-    /// what it ships — the unsigned .ipa deliberately carries no extensions.
-    static func reloadWidgets() {
-        guard Bundle.main.builtInPlugInsURL.map({
-            (try? FileManager.default.contentsOfDirectory(atPath: $0.path))?.isEmpty == false
-        }) ?? false else { return }
-        WidgetCenter.shared.reloadAllTimelines()
-    }
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -80,7 +88,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { _ in
-            Self.reloadWidgets()
+            WidgetRefresh.reloadIfBundled()
         }
         return true
     }
@@ -171,7 +179,7 @@ enum BackgroundTaskRegistrar {
             let container = AppContainer.shared
             await container.importer.importPending()
             await container.engine.resumeIfInterrupted()
-            Self.reloadWidgets()
+            WidgetRefresh.reloadIfBundled()
             task.setTaskCompleted(success: true)
         }
         task.expirationHandler = { work.cancel() }
