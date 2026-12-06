@@ -78,13 +78,31 @@ targets:
         ENABLE_PREVIEWS: YES
         SUPPORTS_MACCATALYST: NO
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: YES
-    dependencies:
-      - target: ApexAgentShare
-        embed: true
-        codeSign: true
-      - target: ApexAgentWidget
-        embed: true
-        codeSign: true
+    # ⚠️ No embedded extensions — deliberately.
+    #
+    # An .appex must have its own bundle identifier, so embedding these turns
+    # the .ipa into three bundles that each need a registered App ID:
+    #
+    #     com.apexagent.app          (app)
+    #     com.apexagent.app.share    (share extension)
+    #     com.apexagent.app.widget   (widget)
+    #
+    # A free Apple ID can register only three App IDs per seven days, and
+    # ESign / AltStore / Sideloadly will only sign bundles it can profile. When
+    # they cannot, the extension ships unsigned, iOS rejects the whole payload,
+    # and the install fails as a bare "Unable to Install" — the app never
+    # launches, so nothing inside it can report the cause.
+    #
+    # The two targets are still defined below and still compile in CI, so the
+    # code is not lost. To ship them, produce a signed build
+    # (ENABLE_SIGNED_BUILD=true with a paid team) and re-enable this block.
+    #
+    #     - target: ApexAgentShare
+    #       embed: true
+    #       codeSign: true
+    #     - target: ApexAgentWidget
+    #       embed: true
+    #       codeSign: true
 
   # ──────────────────────────────────────────────────────── share extension ──
   ApexAgentShare:

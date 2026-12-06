@@ -498,6 +498,47 @@ def main() -> int:
 
     problems += report("version identity is stamped per build", version_problems)
 
+    # ── 7e · the unsigned .ipa must be a single bundle ──────────────────
+    # Every embedded .appex brings its own bundle identifier, so embedding one
+    # turns the .ipa into several bundles that each need a registered App ID.
+    # ESign / AltStore / Sideloadly cannot profile them all with a free Apple
+    # ID, the leftover ships unsigned, and iOS rejects the payload as
+    # "Unable to Install" before the app can launch.
+    bundle_problems: list[str] = []
+    spec_path = os.path.join(ROOT, "project.yml")
+    if os.path.exists(spec_path):
+        spec = open(spec_path, encoding="utf-8").read()
+        unsigned_job = ""
+        workflow = os.path.join(ROOT, ".github/workflows/build-ipa.yml")
+        if os.path.exists(workflow):
+            text = open(workflow, encoding="utf-8").read()
+            unsigned_job = text.split("\n  unsigned-ipa:")[-1].split("\n  signed-ipa:")[0]
+        embeds = any(
+            line.strip().startswith("- target: ApexAgentShare")
+            or line.strip().startswith("- target: ApexAgentWidget")
+            for line in spec.splitlines()
+        )
+        # The comment block in project.yml documents the disabled form, so only
+        # an *active* dependency line counts — those start with "- target:" and
+        # are not preceded by "#".
+        active = [
+            line for line in spec.splitlines()
+            if line.lstrip().startswith("- target: ApexAgent")
+            and ("Share" in line or "Widget" in line)
+        ]
+        if active:
+            bundle_problems.append(
+                "project.yml still embeds " + ", ".join(sorted(active)) +
+                "; the unsigned .ipa would contain multiple bundle identifiers "
+                "and fail to install with 'Unable to Install'"
+            )
+        if "PlugIns" not in unsigned_job:
+            bundle_problems.append(
+                "the unsigned job does not assert that the archive has no PlugIns/"
+            )
+
+    problems += report("unsigned .ipa is a single bundle", bundle_problems)
+
     # ── 8 · actor isolation (missing `await`) ──────────────────────────
     # A missing `await` before an actor member is a hard compile error, and it
     # is easy to introduce because the call reads like a normal property access.

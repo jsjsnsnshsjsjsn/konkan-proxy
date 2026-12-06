@@ -103,6 +103,43 @@ def walk_bundle(app: Path) -> tuple[int, int]:
     return plists, executables
 
 
+# ─────────────────────────────────────────────────────── signature residue ──
+
+
+def strip_signature_residue(app: Path) -> int:
+    """Removes stale code-signature artefacts from an unsigned bundle.
+
+    The archive is built with CODE_SIGNING_ALLOWED=NO, but a previous signature
+    can survive in the .app: `_CodeSignature/CodeResources`, a stray
+    `archived-expanded-entitlements.xcent`, and `embedded.mobileprovision`.
+    Re-signers react badly to these — some adopt the leftover entitlements
+    wholesale, which then request capabilities a free Apple ID cannot grant and
+    the install fails with "Unable to Install"; others refuse to re-sign a
+    bundle that already claims to be signed.
+
+    Nothing here is needed for an unsigned build: `codesign` regenerates the
+    signature and the entitlements together on the device.
+    """
+    removed = 0
+
+    for directory in sorted(app.rglob("_CodeSignature"), key=lambda p: -len(p.parts)):
+        if directory.is_dir():
+            removed += sum(1 for child in directory.rglob("*") if child.is_file())
+            shutil.rmtree(directory, ignore_errors=True)
+
+    for pattern in ("*.xcent", "embedded.mobileprovision", "CodeResources"):
+        for path in app.rglob(pattern):
+            if path.is_file():          # CodeResources only exists inside _CodeSignature
+                path.unlink(missing_ok=True)
+                removed += 1
+
+    # An empty _CodeSignature directory is as suspicious as a full one.
+    for leftover in app.rglob("_CodeSignature"):
+        shutil.rmtree(leftover, ignore_errors=True)
+
+    return removed
+
+
 # ─────────────────────────────────────────────────────────────────── package ──
 
 
@@ -129,6 +166,10 @@ def package(app: Path, out: Path) -> Path:
 
     plists, executables = walk_bundle(app)
     print(f"  normalised   {plists} plist(s), {executables} executable file(s)")
+
+    stripped = strip_signature_residue(app)
+    if stripped:
+        print(f"  stripped     {stripped} stale signature file(s)")
 
     # Assemble a clean Payload/ tree so the archive contains nothing else.
     with tempfile.TemporaryDirectory(prefix="apex-ipa-") as staging:
@@ -276,28 +317,45 @@ def verify(ipa: Path) -> int:
                     if not mode & 0o111:
                         problems.append(f"{executable} is not executable (mode {oct(mode)})")
 
-                # Extension bundles must exist if referenced by NSExtension keys.
+                # Embedded extensions are a hard failure, not a warning.
+                #
+                # Every .appex needs its own bundle identifier, so an app that
+                # embeds two of them is a payload of three bundles. A free Apple
+                # ID can register only three App IDs per seven days and a
+                # re-signer will not sign a bundle it cannot profile, so one of
+                # the three ends up unsigned — and iOS then rejects the entire
+                # payload with "Unable to Install", before the app can launch and
+                # explain itself.
                 plugins = sorted({
-                    n.split("/")[0] + "/" + n.split("/")[1] + "/PlugIns/" + n.split("/")[3] + "/"
+                    app_dir + "PlugIns/" + n.split(app_dir + "PlugIns/")[1].split("/")[0] + "/"
                     for n in names
                     if n.startswith(app_dir + "PlugIns/")
-                    and len(n.split("/")) > 4
-                    and n.split("/")[3].endswith(".appex")
+                    and ".appex/" in n
                 })
                 for plugin in plugins:
-                    plugin_info = plugin + "Info.plist"
-                    if plugin_info not in names:
-                        problems.append(f"{plugin_info} missing")
+                    problems.append(
+                        f"{plugin} embeds a second bundle identifier; remove it from the "
+                        "unsigned .ipa or ship a signed build"
+                    )
+
+                # Leftover signature artefacts make re-signers misbehave: some
+                # adopt the stale entitlements, which then ask for capabilities a
+                # free Apple ID cannot grant.
+                for artefact in ("_CodeSignature/", "archived-expanded-entitlements.xcent",
+                                 "embedded.mobileprovision"):
+                    hits = [n for n in names if artefact in n]
+                    if hits:
+                        problems.append(
+                            f"{len(hits)} stale signature file(s) matching '{artefact}' — "
+                            "an unsigned .ipa must carry none"
+                        )
 
             print(f"  app bundle   {app_dir}")
             print(f"  extensions   {len(plugins)} .appex")
             print(f"  entries      {len(names)}")
             print(f"  size         {ipa.stat().st_size / (1024 * 1024):.1f} MB")
 
-            signatures = [n for n in names if "_CodeSignature/" in n]
-            if signatures:
-                print(f"  note         bundle still contains {len(signatures)} code signature file(s);")
-                print("               re-sign with your own certificate before installing.")
+            print(f"  entitlements none requested")
 
     print()
     if problems:

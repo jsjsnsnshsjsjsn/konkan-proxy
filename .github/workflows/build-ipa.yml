@@ -227,6 +227,24 @@ jobs:
           # "Unable to Install" with no explanation. See the script for why.
           python3 deploy/assert_unsigned_entitlements.py "$APP"
 
+          # An embedded .appex brings its own bundle identifier, so the .ipa
+          # becomes three bundles that each need a registered App ID. A free
+          # Apple ID cannot profile all three, the leftover ships unsigned, and
+          # iOS rejects the whole payload as "Unable to Install". Fail loudly
+          # here instead of shipping an .ipa that cannot be sideloaded.
+          if [ -d "$APP/PlugIns" ]; then
+            echo "::error::The archive embeds PlugIns/: $(ls "$APP/PlugIns"). An unsigned .ipa must contain a single bundle — see the note in project.yml."
+            exit 1
+          fi
+
+          # A free-Apple-ID re-sign must see one bundle identifier only.
+          IDS=$(find "$APP" -name Info.plist -maxdepth 3 -exec /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" {} \; | sort -u)
+          echo "bundle identifiers in payload:"; echo "$IDS"
+          if [ "$(echo "$IDS" | wc -l)" -ne 1 ]; then
+            echo "::error::The payload carries more than one CFBundleIdentifier."
+            exit 1
+          fi
+
           # Strips signature residue, normalises every Info.plist to XML,
           # restores execute bits, writes a deterministic archive — then
           # verifies the result and fails the job if the layout is wrong.
