@@ -1,37 +1,51 @@
 /* ═══════════════════════════════════════════════════════════════════════════
    ApexAgent — browser client
    ───────────────────────────────────────────────────────────────────────────
-   Reads the SSE stream, renders the transcript, and answers approval prompts.
+   The agent loop runs HERE, not on the server.
 
-   The three things that had to be right:
+   Why: the reference deployment can reach PyPI and nothing else, so a model
+   call from that process dies in TLS. The browser has real internet, so it
+   calls the provider directly. The server keeps the two responsibilities a
+   browser cannot have — running tools with a filesystem, and holding the tool
+   schemas — and nothing else.
 
-   1. **A run always ends.** `finishTurn()` runs from `turn.finish`, from an
-      error, and from an aborted fetch — so the composer is never left disabled.
+   What that buys:
+     · the API key never touches our server; it goes browser → provider
+     · no SSE plumbing, no long-lived connections, no proxy buffering to fight
+     · the loop is inspectable in devtools when something goes wrong
 
-   2. **Approvals are not guesses.** The sheet sends the request id back to
-      `/api/approve`; a stale click returns 409 and says so instead of silently
-      approving something else.
-
-   3. **The key never leaves the browser.** It lives in localStorage and is sent
-      per request; nothing is written server-side.
+   The three contracts that must hold:
+     1 · every turn ends — the composer is re-enabled in a `finally`
+     2 · a denial stops the action, and the model is told, and does not retry
+     3 · a tool failure is fed back as a result, never thrown
    ═══════════════════════════════════════════════════════════════════════════ */
 
 (function () {
   'use strict';
 
   const $ = (id) => document.getElementById(id);
-  const STORE = 'apexagent.settings.v1';
+  const STORE = 'apexagent.settings.v2';
+  const MAX_STEPS = 12;
+
+  const DEFAULTS = {
+    provider: 'google',
+    model: 'gemini-3.8-flash',
+    apiKey: '',
+    baseUrl: '',
+    temperature: 0.2,
+  };
 
   const state = {
     running: false,
-    controller: null,
-    turnSpend: 0,
+    cancelled: false,
+    toolSchemas: [],
+    mutating: [],
     files: [],
+    transcript: [],   // [{role, content, toolCalls?}] — the model's view
+    spend: 0,
   };
 
-  // ── settings (local only) ────────────────────────────────────────────
-
-  const DEFAULTS = { provider: 'openai', model: 'gpt-4o-mini', apiKey: '', baseUrl: '', temperature: 0.2 };
+  // ── settings ─────────────────────────────────────────────────────────
 
   function loadSettings() {
     try {
@@ -45,14 +59,14 @@
     localStorage.setItem(STORE, JSON.stringify(settings));
   }
 
-  // ── tiny helpers ─────────────────────────────────────────────────────
+  // ── helpers ──────────────────────────────────────────────────────────
 
   function toast(message, kind) {
     const node = document.createElement('div');
     node.className = 'toast' + (kind === 'error' ? ' error' : '');
     node.textContent = message;
     $('toasts').append(node);
-    setTimeout(() => node.remove(), 4600);
+    setTimeout(() => node.remove(), 5000);
   }
 
   function bytes(size) {
@@ -67,10 +81,10 @@
     return dot > 0 ? name.slice(dot + 1).toUpperCase().slice(0, 4) : 'FILE';
   }
 
-  function scrollDown(force) {
+  function scrollDown() {
     const thread = $('thread');
-    const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 180;
-    if (nearBottom || force) thread.scrollTop = thread.scrollHeight;
+    const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 200;
+    if (nearBottom) thread.scrollTop = thread.scrollHeight;
   }
 
   // ── views ────────────────────────────────────────────────────────────
@@ -91,7 +105,7 @@
     button.addEventListener('click', () => showView(button.dataset.view));
   });
 
-  // ── transcript ───────────────────────────────────────────────────────
+  // ── transcript rendering ─────────────────────────────────────────────
 
   function addMessage(role, html, dir) {
     const wrapper = document.createElement('div');
@@ -113,7 +127,7 @@
     wrapper.append(avatar, bubble);
     $('thread').append(wrapper);
     $('welcome')?.remove();
-    scrollDown(true);
+    scrollDown();
     return { wrapper, bubble, body };
   }
 
@@ -122,53 +136,48 @@
     node.className = 'notice ' + (kind || '');
     node.textContent = text;
     $('thread').append(node);
-    scrollDown(true);
+    scrollDown();
     return node;
   }
 
   function addToolChip(name, args) {
     const node = document.createElement('div');
     node.className = 'tool';
-    node.innerHTML = `
-      <span class="spinner"></span>
-      <span class="name">${ApexMarkdown.escapeHtml(name)}</span>
-      <span class="arg"></span>
-      <span class="dur"></span>`;
+    node.innerHTML =
+      '<span class="spinner"></span>' +
+      `<span class="name">${ApexMarkdown.escapeHtml(name)}</span>` +
+      '<span class="arg"></span><span class="dur"></span>';
 
-    const detail = document.createElement('details');
-    const summary = document.createElement('summary');
-    summary.textContent = 'arguments';
+    const hint = args?.query || args?.url || args?.name || args?.code || '';
+    if (hint) node.querySelector('.arg').textContent = '· ' + String(hint).slice(0, 60);
+
     const pre = document.createElement('pre');
+    pre.className = 'hidden';
     pre.textContent = JSON.stringify(args || {}, null, 2);
-    detail.append(summary, pre);
-    pre.classList.add('hidden');
+    node.append(pre);
 
-    if (args && Object.keys(args).length) {
-      const hint = args.query || args.url || args.name || args.code || '';
-      if (hint) node.querySelector('.arg').textContent = '· ' + String(hint).slice(0, 62);
-    }
+    let open = false;
+    node.addEventListener('click', () => {
+      open = !open;
+      pre.classList.toggle('hidden', !open);
+    });
 
-    node.addEventListener('click', () => pre.classList.toggle('hidden'));
-    node.append(detail);
     $('thread').append(node);
-    scrollDown(true);
+    scrollDown();
     return node;
   }
 
   function settleToolChip(node, payload) {
     if (!node) return;
-    node.classList.remove('tool');
-    node.classList.add('tool', payload.ok ? 'ok' : 'fail');
+    node.classList.add(payload.ok ? 'ok' : 'fail');
     node.querySelector('.spinner')?.remove();
-    node.querySelector('.dur').textContent = payload.duration_ms ? `${(payload.duration_ms / 1000).toFixed(1)}s` : '';
+    node.querySelector('.dur').textContent =
+      payload.duration_ms ? `${(payload.duration_ms / 1000).toFixed(1)}s` : '';
 
-    const pre = document.createElement('pre');
-    pre.className = 'hidden';
-    pre.textContent = payload.content || payload.error || '(no output)';
-    node.append(pre);
-    node.addEventListener('click', (event) => {
-      if (event.target.tagName !== 'SUMMARY') pre.classList.toggle('hidden');
-    });
+    const pre = node.querySelector('pre');
+    if (pre) {
+      pre.textContent = (payload.content || payload.error || '(no output)').slice(0, 4000);
+    }
   }
 
   function addArtifact(artifact) {
@@ -176,19 +185,18 @@
     link.className = 'artifact';
     link.href = artifact.url;
     link.setAttribute('download', artifact.name);
-    link.innerHTML = `
-      <span class="ext">${ext(artifact.name)}</span>
-      <span class="info">
-        <span class="nm">${ApexMarkdown.escapeHtml(artifact.name)}</span>
-        <span class="sz">${bytes(artifact.size_bytes)}</span>
-      </span>
-      <span class="dl">↓</span>`;
+    link.innerHTML =
+      `<span class="ext">${ext(artifact.name)}</span>` +
+      '<span class="info">' +
+      `<span class="nm">${ApexMarkdown.escapeHtml(artifact.name)}</span>` +
+      `<span class="sz">${bytes(artifact.size_bytes)}</span></span>` +
+      '<span class="dl">↓</span>';
     $('thread').append(link);
 
     state.files = state.files.filter((file) => file.name !== artifact.name);
     state.files.unshift(artifact);
     $('file-count').textContent = String(state.files.length);
-    scrollDown(true);
+    scrollDown();
   }
 
   function renderFiles() {
@@ -203,75 +211,81 @@
       link.className = 'artifact';
       link.href = artifact.url;
       link.setAttribute('download', artifact.name);
-      link.innerHTML = `
-        <span class="ext">${ext(artifact.name)}</span>
-        <span class="info">
-          <span class="nm">${ApexMarkdown.escapeHtml(artifact.name)}</span>
-          <span class="sz">${bytes(artifact.size_bytes)}</span>
-        </span>
-        <span class="dl">↓</span>`;
+      link.innerHTML =
+        `<span class="ext">${ext(artifact.name)}</span>` +
+        '<span class="info">' +
+        `<span class="nm">${ApexMarkdown.escapeHtml(artifact.name)}</span>` +
+        `<span class="sz">${bytes(artifact.size_bytes)}</span></span>` +
+        '<span class="dl">↓</span>';
       grid.append(link);
     }
   }
 
   // ── approval sheet ───────────────────────────────────────────────────
 
-  let pendingApproval = null;
+  let pending = null;
 
-  function openApproval(data) {
-    pendingApproval = data;
-    $('approval-summary').textContent = data.summary || data.tool;
-    $('approval-detail').textContent = data.detail || '';
-    const note = $('approval-risk');
-    note.textContent = data.risk === 'high'
-      ? 'This can change something outside the app. Read it before approving.'
-      : 'The agent is paused until you answer.';
-    note.className = 'sheet-note' + (data.risk === 'high' ? ' high' : '');
+  function askApproval(summary, detail, risk) {
+    return new Promise((resolve) => {
+      pending = { resolve };
+      $('approval-summary').textContent = summary;
+      $('approval-detail').textContent = detail;
+      const note = $('approval-risk');
+      note.textContent = risk === 'high'
+        ? 'This can change something outside the app. Read it before approving.'
+        : 'The agent is paused until you answer.';
+      note.className = 'sheet-note' + (risk === 'high' ? ' high' : '');
 
-    $('scrim').classList.remove('hidden');
-    $('approval').classList.remove('hidden');
-    requestAnimationFrame(() => {
-      $('scrim').classList.add('visible');
-      $('approval').classList.add('visible');
+      $('scrim').classList.remove('hidden');
+      $('approval').classList.remove('hidden');
+      requestAnimationFrame(() => {
+        $('scrim').classList.add('visible');
+        $('approval').classList.add('visible');
+      });
     });
   }
 
-  function closeApproval() {
+  function settleApproval(approved) {
+    const request = pending;
+    if (!request) return;
+    pending = null;
     $('scrim').classList.remove('visible');
     $('approval').classList.remove('visible');
     setTimeout(() => {
       $('scrim').classList.add('hidden');
       $('approval').classList.add('hidden');
     }, 240);
-    pendingApproval = null;
+    request.resolve(approved);
   }
 
-  async function answer(approved) {
-    const request = pendingApproval;
-    if (!request) return;
-    closeApproval();
-    try {
-      const response = await fetch('/api/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: request.id, approved }),
-      });
-      if (response.status === 409) {
-        toast('That request is no longer waiting.', 'error');
-      }
-    } catch {
-      toast('Could not reach the server.', 'error');
-    }
-  }
-
-  $('approve').addEventListener('click', () => answer(true));
-  $('deny').addEventListener('click', () => answer(false));
-  $('scrim').addEventListener('click', () => answer(false));
+  $('approve').addEventListener('click', () => settleApproval(true));
+  $('deny').addEventListener('click', () => settleApproval(false));
+  $('scrim').addEventListener('click', () => settleApproval(false));
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && pendingApproval) answer(false);
+    if (event.key === 'Escape' && pending) settleApproval(false);
   });
 
-  // ── the run ──────────────────────────────────────────────────────────
+  // ── tool execution (server) ──────────────────────────────────────────
+
+  async function callTool(call) {
+    const response = await fetch('/api/tools', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: call.name, arguments: call.arguments, call_id: call.id || 'call' }),
+    });
+    if (!response.ok) {
+      return {
+        call_id: call.id, name: call.name, ok: false,
+        content: `ERROR: the tool server returned ${response.status}`,
+        artifacts: [], duration_ms: 0,
+      };
+    }
+    const result = await response.json();
+    result.call_id = call.id || result.call_id;
+    return result;
+  }
+
+  // ── the loop ─────────────────────────────────────────────────────────
 
   async function send() {
     if (state.running) return;
@@ -294,151 +308,136 @@
     addMessage('user', rendered.html, rendered.dir);
 
     const reply = addMessage('assistant', '<div class="thinking"><i></i><i></i><i></i></div>', 'ltr');
-    let wroteText = false;
-    let streamBuffer = '';
-    const chips = new Map();
+    state.transcript.push({ role: 'user', content: prompt });
 
     beginTurn();
+    let wroteText = false;
+    let answer = '';
 
     try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: state.controller.signal,
-        body: JSON.stringify({
-          prompt,
+      for (let step = 1; step <= MAX_STEPS; step++) {
+        if (state.cancelled) break;
+
+        const turn = await ApexProviders.complete({
           provider: settings.provider,
           model: settings.model,
-          api_key: settings.apiKey,
-          base_url: settings.baseUrl,
-          temperature: Number(settings.temperature) || 0.2,
-          auto_approve: $('auto-approve').checked,
-        }),
-      });
+          apiKey: settings.apiKey,
+          baseUrl: settings.baseUrl,
+          temperature: settings.temperature,
+          messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...state.transcript.slice(-40)],
+          tools: state.toolSchemas,
+          maxTokens: 4096,
+        });
 
-      if (!response.ok || !response.body) {
-        throw new Error(`Server returned ${response.status}`);
-      }
+        if (turn.text && turn.text.trim()) {
+          answer = turn.text.trim();
+          const html = ApexMarkdown.renderMessage(answer);
+          reply.body.innerHTML = html.html;
+          reply.bubble.setAttribute('dir', html.dir);
+          wroteText = true;
+        }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
+        if (!turn.toolCalls || !turn.toolCalls.length) {
+          state.transcript.push({ role: 'assistant', content: answer });
+          break;
+        }
 
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
+        reply.bubble.querySelector('.thinking')?.remove();
 
-        buffer += decoder.decode(value, { stream: true });
+        const calls = turn.toolCalls.map((call, index) => ({
+          ...call,
+          id: call.id || `call_${step}_${index}`,
+        }));
 
-        // SSE frames are separated by a blank line.
-        let split;
-        while ((split = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, split);
-          buffer = buffer.slice(split + 2);
+        state.transcript.push({
+          role: 'assistant',
+          content: turn.text || '',
+          toolCalls: calls,
+        });
 
-          const eventLine = frame.match(/^event:\s*(.+)$/m);
-          const dataLine = frame.match(/^data:\s*(.+)$/m);
-          if (!eventLine || !dataLine) continue;
+        for (const call of calls) {
+          if (state.cancelled) break;
 
-          let payload;
-          try {
-            payload = JSON.parse(dataLine[1]);
-          } catch {
-            continue;
+          if (state.mutating.includes(call.name) && !$('auto-approve').checked) {
+            const approved = await askApproval(
+              call.name === 'browse' ? 'Open a website and interact with it' : `Run ${call.name}`,
+              JSON.stringify(call.arguments, null, 2).slice(0, 1200),
+              'high'
+            );
+            if (!approved) {
+              state.transcript.push({
+                role: 'tool',
+                toolCallId: call.id,
+                name: call.name,
+                content: 'The user denied this action. Do not retry it — explain the alternative.',
+              });
+              toast('Denied.');
+              continue;
+            }
           }
-          handle(eventLine[1].trim(), payload);
+
+          const chip = addToolChip(call.name, call.arguments);
+          let result;
+          try {
+            result = await callTool(call);
+          } catch (error) {
+            result = {
+              call_id: call.id, ok: false, artifacts: [], duration_ms: 0,
+              content: `ERROR: ${error.message}`,
+            };
+          }
+          settleToolChip(chip, result);
+
+          for (const artifact of result.artifacts || []) addArtifact(artifact);
+
+          state.transcript.push({
+            role: 'tool',
+            toolCallId: call.id,
+            name: call.name,
+            content: result.content || result.error || '(no output)',
+          });
         }
       }
+
+      if (state.cancelled) notice('Stopped.', 'info');
+
     } catch (error) {
-      if (error.name !== 'AbortError') {
-        notice(`Connection lost: ${error.message}`, 'error');
-      }
+      reply.bubble.querySelector('.thinking')?.remove();
+      notice(error.message, 'error');
     } finally {
       endTurn();
       reply.bubble.querySelector('.thinking')?.remove();
       if (!wroteText) {
-        reply.body.innerHTML = '<p class="muted">No answer text. Check Settings, then try again.</p>';
-      }
-    }
-
-    // ── event handlers ──────────────────────────────────────────────
-
-    function handle(kind, data) {
-      switch (kind) {
-        case 'step.start':
-          break;
-
-        case 'thinking': {
-          streamBuffer = data.text || '';
-          wroteText = true;
-          reply.bubble.querySelector('.thinking')?.remove();
-          const rendered = ApexMarkdown.renderMessage(streamBuffer);
-          reply.body.innerHTML = rendered.html;
-          reply.bubble.setAttribute('dir', rendered.dir);
-          scrollDown();
-          break;
-        }
-
-        case 'tool.start': {
-          const chip = addToolChip(data.name, data.arguments);
-          chips.set(data.call_id, chip);
-          break;
-        }
-
-        case 'tool.finish': {
-          settleToolChip(chips.get(data.call_id), data);
-          for (const artifact of data.artifacts || []) addArtifact(artifact);
-          break;
-        }
-
-        case 'artifact':
-          addArtifact(data.artifact);
-          break;
-
-        case 'approval.request':
-          openApproval(data);
-          break;
-
-        case 'approval.answer':
-          if (data.approved) toast('Approved — continuing.');
-          break;
-
-        case 'usage': {
-          const usage = data.usage || {};
-          state.turnSpend = usage.cost_usd || 0;
-          const tokens = usage.total_tokens || 0;
-          $('spend').textContent = tokens
-            ? `${tokens.toLocaleString()} tokens${state.turnSpend ? ` · $${state.turnSpend.toFixed(4)}` : ''}`
-            : '';
-          break;
-        }
-
-        case 'notice':
-          notice(data.message, 'info');
-          break;
-
-        case 'error':
-          notice(data.message || 'Something went wrong.', 'error');
-          break;
-
-        case 'turn.finish':
-          if (data.answer) {
-            const rendered = ApexMarkdown.renderMessage(data.answer);
-            reply.body.innerHTML = rendered.html;
-            reply.bubble.setAttribute('dir', rendered.dir);
-            wroteText = true;
-          }
-          if (data.stopped_reason && data.stopped_reason !== 'completed') {
-            notice(`Stopped: ${data.stopped_reason.replace(/_/g, ' ')}.`, 'info');
-          }
-          break;
+        reply.body.innerHTML =
+          '<p class="muted">No answer. Check Settings — Test key will say exactly what is wrong.</p>';
       }
     }
   }
 
+  const SYSTEM_PROMPT = `You are ApexAgent, an autonomous engineer that finishes work instead of describing it.
+
+## How you operate
+You have tools. Use them. A claim you could have verified with a tool is a lie.
+
+1. Understand the ask. If genuinely ambiguous, ask one short question. Otherwise act.
+2. Search before you claim. Anything current or numeric: web_search, then fetch_url.
+   Cite sources inline as [title](url).
+3. Compute, do not estimate. Use run_python for arithmetic and data.
+4. Write real files with create_file (make_archive for bundles). A code block in chat
+   is not a deliverable.
+5. Check your own work. If a tool errors, read it and fix the call. Never repeat an
+   identical failing call.
+6. Be honest about limits. If a tool is unavailable, say which one and why.
+
+## Answer style
+- Lead with the result. No preamble.
+- Match the user's language. Kurdish Sorani users write Sorani — answer in Sorani.
+- Long answers get short ## headings, tight bullets, and a citation trail.
+- Never invent a URL, price, or statistic. If you did not check it, say so.`;
+
   function beginTurn() {
     state.running = true;
-    state.controller = new AbortController();
+    state.cancelled = false;
     $('send').classList.add('hidden');
     $('stop').classList.remove('hidden');
     $('prompt').disabled = true;
@@ -446,27 +445,24 @@
 
   function endTurn() {
     state.running = false;
-    state.controller = null;
     $('send').classList.remove('hidden');
     $('stop').classList.add('hidden');
     $('prompt').disabled = false;
     $('prompt').focus();
   }
 
-  async function stop() {
-    state.controller?.abort();
-    try { await fetch('/api/cancel', { method: 'POST' }); } catch { /* ignore */ }
+  $('stop').addEventListener('click', () => {
+    state.cancelled = true;
     endTurn();
     toast('Stopped.');
-  }
+  });
 
   // ── wiring ───────────────────────────────────────────────────────────
 
   $('send').addEventListener('click', send);
-  $('stop').addEventListener('click', stop);
+  $('new-chat').addEventListener('click', () => location.reload());
 
   $('prompt').addEventListener('keydown', (event) => {
-    // Enter sends; Shift+Enter is a newline. Ctrl/Cmd+Enter also sends.
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       send();
@@ -487,14 +483,17 @@
     });
   });
 
-  $('new-chat').addEventListener('click', async () => {
-    try { await fetch('/api/reset', { method: 'POST' }); } catch { /* ignore */ }
-    $('thread').innerHTML = '';
-    $('spend').textContent = '';
-    location.reload();
-  });
-
   // ── settings UI ──────────────────────────────────────────────────────
+
+  function currentSettings() {
+    return {
+      provider: $('provider').value,
+      model: $('model').value.trim() || 'gemini-3.8-flash',
+      apiKey: $('api-key').value.trim(),
+      baseUrl: $('base-url').value.trim(),
+      temperature: Number($('temperature').value),
+    };
+  }
 
   function paintSettings() {
     const settings = loadSettings();
@@ -504,41 +503,7 @@
     $('base-url').value = settings.baseUrl;
     $('temperature').value = settings.temperature;
     $('temp-out').textContent = settings.temperature;
-    $('base-url-field').hidden = settings.provider !== 'custom';
-  }
-
-  $('provider').addEventListener('change', () => {
-    const provider = $('provider').value;
-    $('base-url-field').hidden = provider !== 'custom';
-    const models = ($('model-list').dataset[provider] || '').split(',');
-    if (models[0]) $('model').value = models[0];
-  });
-  $('temperature').addEventListener('input', (event) => {
-    $('temp-out').textContent = event.target.value;
-  });
-
-  $('save-settings').addEventListener('click', () => {
-    saveSettings({
-      provider: $('provider').value,
-      model: $('model').value.trim() || 'gpt-4o-mini',
-      apiKey: $('api-key').value.trim(),
-      baseUrl: $('base-url').value.trim(),
-      temperature: Number($('temperature').value),
-    });
-    toast('Saved in this browser.');
-    checkStatus();
-  });
-
-  // ── key test: the fastest way to fix a wrong model or key ────────────
-
-  function currentSettings() {
-    return {
-      provider: $('provider').value,
-      model: $('model').value.trim(),
-      apiKey: $('api-key').value.trim(),
-      baseUrl: $('base-url').value.trim(),
-      temperature: Number($('temperature').value),
-    };
+    $('base-url-field').hidden = !['custom', 'deepseek'].includes(settings.provider);
   }
 
   function showKeyResult(kind, html) {
@@ -548,68 +513,22 @@
     box.classList.remove('hidden');
   }
 
-  $('test-key').addEventListener('click', async () => {
-    const settings = currentSettings();
-    if (!settings.apiKey) return showKeyResult('bad', 'No key entered.');
-
-    showKeyResult('', 'Testing…');
-    try {
-      const response = await fetch('/api/test-key', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider: settings.provider,
-          model: settings.model || 'gemini-3.8-flash',
-          api_key: settings.apiKey,
-        }),
-      });
-      const body = await response.json();
-      if (body.ok) {
-        showKeyResult('ok',
-          `<b>Works.</b> ${ApexMarkdown.escapeHtml(body.model || '')} — ` +
-          `${ApexMarkdown.escapeHtml(body.detail || '')}` +
-          (body.reply ? `<br>replied: “${ApexMarkdown.escapeHtml(body.reply)}”` : ''));
-      } else {
-        showKeyResult('bad',
-          `<b>Failed.</b> ${ApexMarkdown.escapeHtml(body.detail || '')}` +
-          (body.hint ? `<span class="hint">${ApexMarkdown.escapeHtml(body.hint)}</span>` : ''));
-      }
-    } catch (error) {
-      showKeyResult('bad', `<b>Could not reach the server.</b> ${ApexMarkdown.escapeHtml(error.message)}`);
-    }
+  $('provider').addEventListener('change', () => {
+    const provider = $('provider').value;
+    $('base-url-field').hidden = !['custom', 'deepseek'].includes(provider);
+    const first = { google: 'gemini-3.8-flash', anthropic: 'claude-sonnet-4-20250514',
+                    openai: 'gpt-4o-mini', deepseek: 'deepseek-chat' }[provider];
+    if (first) $('model').value = first;
   });
 
-  $('refresh-models').addEventListener('click', async () => {
-    const settings = currentSettings();
-    if (!settings.apiKey) return showKeyResult('bad', 'No key entered — models are listed per key.');
+  $('temperature').addEventListener('input', (event) => {
+    $('temp-out').textContent = event.target.value;
+  });
 
-    showKeyResult('', 'Asking the provider…');
-    try {
-      const response = await fetch(
-        `/api/models?provider=${encodeURIComponent(settings.provider)}` +
-        `&api_key=${encodeURIComponent(settings.apiKey)}`);
-      const body = await response.json();
-      if (!body.ok) return showKeyResult('bad', ApexMarkdown.escapeHtml(body.detail || 'failed'));
-
-      // Rebuild the datalist from the live list — hard-coded ids rot.
-      const list = $('model-list');
-      list.innerHTML = '';
-      for (const name of body.models) {
-        const option = document.createElement('option');
-        option.value = name;
-        list.append(option);
-      }
-      // Prefer a flash model as the default; it is the cheapest that still
-      // does tool calling well.
-      const preferred = body.models.find((m) => m.includes('flash') && !m.includes('lite'))
-        || body.models[0];
-      if (preferred && !settings.model) $('model').value = preferred;
-
-      showKeyResult('ok', `<b>${body.models.length} models available.</b> ` +
-        `Type in the Model field and pick one — e.g. ${ApexMarkdown.escapeHtml(preferred || '')}.`);
-    } catch (error) {
-      showKeyResult('bad', ApexMarkdown.escapeHtml(error.message));
-    }
+  $('save-settings').addEventListener('click', () => {
+    saveSettings(currentSettings());
+    toast('Saved in this browser.');
+    checkStatus();
   });
 
   $('clear-settings').addEventListener('click', () => {
@@ -618,12 +537,59 @@
     toast('Cleared.');
   });
 
+  // Test key — the browser calls the provider, so this proves the real path.
+  $('test-key').addEventListener('click', async () => {
+    const settings = currentSettings();
+    if (!settings.apiKey) return showKeyResult('bad', 'No key entered.');
+
+    showKeyResult('', 'Testing from this browser…');
+    try {
+      const started = performance.now();
+      const turn = await ApexProviders.complete({
+        ...settings,
+        messages: [{ role: 'user', content: 'Reply with the single word: ready' }],
+        tools: [],
+        maxTokens: 16,
+      });
+      const ms = Math.round(performance.now() - started);
+      showKeyResult('ok',
+        `<b>Works.</b> ${ApexMarkdown.escapeHtml(settings.provider)} · ` +
+        `${ApexMarkdown.escapeHtml(settings.model)} — ${ms} ms` +
+        (turn.text ? `<br>replied: “${ApexMarkdown.escapeHtml(turn.text.trim().slice(0, 60))}”` : ''));
+    } catch (error) {
+      showKeyResult('bad', `<b>Failed.</b> ${ApexMarkdown.escapeHtml(error.message)}`);
+    }
+  });
+
+  // List models — asks the provider what this key can actually use.
+  $('refresh-models').addEventListener('click', async () => {
+    const settings = currentSettings();
+    if (!settings.apiKey) return showKeyResult('bad', 'No key entered.');
+
+    showKeyResult('', 'Asking the provider…');
+    try {
+      const models = await ApexProviders.listModels(settings);
+      const list = $('model-list');
+      list.innerHTML = '';
+      for (const name of models) {
+        const option = document.createElement('option');
+        option.value = name;
+        list.append(option);
+      }
+      const preferred = models.find((m) => m.includes('flash') && !m.includes('lite')) || models[0];
+      showKeyResult('ok',
+        `<b>${models.length} models.</b> Type in Model and pick one — e.g. ` +
+        `<b>${ApexMarkdown.escapeHtml(preferred || '')}</b>`);
+    } catch (error) {
+      showKeyResult('bad', ApexMarkdown.escapeHtml(error.message));
+    }
+  });
+
   $('forget').addEventListener('click', async () => {
     try {
       const response = await fetch('/api/memory', { method: 'DELETE' });
       const body = await response.json();
       toast(`Forgot ${body.removed} item(s).`);
-      checkStatus();
     } catch {
       toast('Could not reach the server.', 'error');
     }
@@ -633,8 +599,15 @@
 
   async function checkStatus() {
     try {
-      const response = await fetch('/api/status');
-      const info = await response.json();
+      const [statusResponse, toolsResponse] = await Promise.all([
+        fetch('/api/status'),
+        fetch('/api/tools/list'),
+      ]);
+      const info = await statusResponse.json();
+      const schema = await toolsResponse.json();
+
+      state.toolSchemas = schema.tools || [];
+      state.mutating = schema.mutating || [];
 
       $('status-dot').className = 'dot ok';
       $('status-text').textContent = `${info.tools.length} tools ready`;
@@ -643,10 +616,12 @@
       facts.innerHTML = '';
       const rows = [
         ['Tools', info.tools.join(', ')],
-        ['Execution backend', info.backend_configured ? info.backend_url : 'not configured — search falls back, code/browser unavailable'],
+        ['Model calls', 'this browser → provider (key never reaches the server)'],
+        ['Execution backend', info.backend_configured
+          ? info.backend_url
+          : 'not configured — run_python and browse unavailable'],
         ['Files', String(info.files)],
-        ['Memory', info.memory.available ? `${info.memory.facts} remembered fact(s)` : 'unavailable'],
-        ['Python', info.python],
+        ['Memory', info.memory.available ? `${info.memory.facts} remembered` : 'unavailable'],
       ];
       for (const [label, value] of rows) {
         const dt = document.createElement('dt');
@@ -658,18 +633,7 @@
 
       $('memory-line').textContent = info.memory.available
         ? `${info.memory.facts} fact(s) remembered across chats.`
-        : 'Memory store is not writable in this deployment.';
-
-      const list = $('model-list');
-      list.innerHTML = '';
-      for (const [provider, models] of Object.entries(info.models || {})) {
-        list.dataset[provider] = models.join(',');
-        for (const model of models) {
-          const option = document.createElement('option');
-          option.value = model;
-          list.append(option);
-        }
-      }
+        : 'Memory store is not writable here.';
 
       if (!loadSettings().apiKey) {
         $('status-dot').className = 'dot warn';
