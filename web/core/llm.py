@@ -76,8 +76,13 @@ PRICING: dict[str, tuple[float, float]] = {
     "claude-sonnet-4-20250514": (3.00, 15.00),
     "claude-3-7-sonnet-latest": (3.00, 15.00),
     "claude-3-5-haiku-latest": (0.80, 4.00),
-    "gemini-2.0-flash": (0.10, 0.40),
-    "gemini-2.5-pro": (1.25, 10.00),
+    "gemini-3.8-flash": (1.50, 7.50),
+    "gemini-3.7-flash": (1.50, 7.50),
+    "gemini-3.6-flash": (1.50, 7.50),
+    "gemini-3.5-flash-lite": (0.30, 2.50),
+    "gemini-3.5-flash": (1.50, 7.50),
+    "gemini-3.1-flash-lite": (0.30, 2.50),
+    "gemini-3.1-pro-preview": (2.00, 12.00),
     "deepseek-chat": (0.27, 1.10),
 }
 
@@ -375,9 +380,17 @@ async def _gemini(
         payload["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
     payload["generationConfig"] = generation
 
+    # Auth header, not `?key=`. Since May 2026 AI Studio issues *authorization*
+    # keys ("AQ." prefix) rather than the old "AIza" traffic keys, and the query
+    # parameter path does not carry them reliably. The header works for both
+    # key types, so it is the only form worth sending.
     body = await _post(
-        f"{base}/models/{config.model}:generateContent",
-        headers={"x-goog-api-key": config.api_key, "Content-Type": "application/json"},
+        f"{base}/models/{_gemini_model(config.model)}:generateContent",
+        headers={
+            "Authorization": f"Bearer {config.api_key}",
+            "x-goog-api-key": config.api_key,
+            "Content-Type": "application/json",
+        },
         payload=payload,
     )
 
@@ -410,6 +423,44 @@ async def _gemini(
         ),
         finish_reason=candidates[0].get("finishReason") or "STOP",
     )
+
+
+def _gemini_model(model: str) -> str:
+    """Normalises a model id.
+
+    Users paste whatever the Gemini dashboard shows — `models/gemini-3.8-flash`,
+    or just `3.8-flash`. Both must work, because a 404 on the model name is the
+    least informative error the API can give.
+    """
+    name = (model or "").strip()
+    if name.startswith("models/"):
+        name = name[len("models/"):]
+    if name and not name.startswith("gemini"):
+        name = "gemini-" + name.lstrip("-")
+    return name or "gemini-3.8-flash"
+
+
+def describe_key(provider: str, key: str) -> str:
+    """A non-revealing sanity check, returned to the UI before the first call.
+
+    The single most common failure is pasting the *masked* key that AI Studio
+    shows in the list view, which is shorter than the real one and contains a
+    bullet or an ellipsis.
+    """
+    key = (key or "").strip()
+    if not key:
+        return "no key"
+    if any(ch in key for ch in "•…"):
+        return "that looks like the masked key from the list view — open the key and use Copy key"
+    if len(key) < 30:
+        return f"that key is only {len(key)} characters — it is probably truncated"
+    if provider in {"google", "gemini"} and key.startswith("AIza"):
+        return "old-style AIza key — still works, but unrestricted ones are being rejected; an AQ. auth key is safer"
+    if provider in {"google", "gemini"} and key.startswith("AQ."):
+        return "ok (Google auth key)"
+    if provider == "openai" and not key.startswith("sk-"):
+        return "ok, but OpenAI keys normally start with sk-"
+    return "ok"
 
 
 def _gemini_content(message: ChatMessage) -> dict[str, Any]:

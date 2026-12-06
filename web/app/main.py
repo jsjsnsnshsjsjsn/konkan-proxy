@@ -39,7 +39,9 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from core import AgentEngine, LLMConfig, Memory, tools  # noqa: E402
+import time  # noqa: E402
+
+from core import AgentEngine, ChatMessage, LLMConfig, Memory, tools  # noqa: E402
 from core import events as event_types  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent
@@ -90,12 +92,144 @@ def status() -> dict[str, Any]:
             "openai": ["gpt-4o", "gpt-4o-mini", "gpt-4.1", "o4-mini"],
             "anthropic": ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest",
                           "claude-3-5-haiku-latest"],
-            "google": ["gemini-2.0-flash", "gemini-2.5-pro"],
+            "google": ["gemini-3.8-flash", "gemini-3.5-flash-lite",
+                       "gemini-3.6-flash", "gemini-3.1-pro-preview"],
             "deepseek": ["deepseek-chat"],
         },
         "python": sys.version.split()[0],
     })
     return info
+
+
+class KeyTest(BaseModel):
+    provider: str = "google"
+    model: str = "gemini-3.8-flash"
+    api_key: str = ""
+
+
+@app.post("/api/test-key")
+async def test_key(body: KeyTest) -> dict[str, Any]:
+    """Sends one tiny request to the provider and reports exactly what happened.
+
+    This exists because the alternative — a chat turn that fails with a generic
+    message — tells you nothing about *why*. A wrong model name, a masked key
+    and a billing problem all look identical from the compose box.
+    """
+    from core import llm
+
+    # `describe_key` returns prose starting with "ok" when the shape is
+    # plausible — anything else is a defect in the key as pasted, and there is no
+    # point spending a network round-trip to discover it.
+    verdict = llm.describe_key(body.provider, body.api_key)
+    if not verdict.startswith("ok"):
+        return {
+            "ok": False,
+            "detail": verdict,
+            "hint": "Open the key in AI Studio and use Copy key — the list shows a shortened value.",
+        }
+
+    config = LLMConfig(
+        provider=body.provider, model=body.model, api_key=body.api_key.strip(), max_tokens=16
+    )
+    started = time.time()
+    try:
+        reply = await llm.complete(
+            config=config,
+            messages=[ChatMessage(role="user", content="Reply with the single word: ready")],
+            tools=[],
+            max_tokens=16,
+        )
+    except llm.LLMError as error:
+        return {
+            "ok": False,
+            "detail": str(error),
+            "hint": _hint_for(error, body.provider, body.model),
+            "elapsed_ms": int((time.time() - started) * 1000),
+        }
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(error).__name__}: {error}", "hint": None}
+
+    return {
+        "ok": True,
+        "detail": f"replied in {int((time.time() - started) * 1000)} ms",
+        "model": llm._gemini_model(body.model) if body.provider in {"google", "gemini"} else body.model,
+        "reply": (reply.text or "").strip()[:80],
+        "usage": reply.usage.to_dict(),
+    }
+
+
+def _hint_for(error: Exception, provider: str, model: str) -> str | None:
+    """Turns a provider error into the one sentence that usually fixes it."""
+    message = str(error).lower()
+    if "api key not valid" in message or "api_key_invalid" in message or "401" in message:
+        return ("The key was rejected. In AI Studio the list shows a masked key — open the key "
+                "detail and use Copy key. The full key is about 53 characters.")
+    if "403" in message or "permission" in message or "not enabled" in message:
+        return ("The key lacks permission for this API. Check that the Generative Language API "
+                "is enabled for the key's project, and that the key is not restricted to a "
+                "different API.")
+    if "404" in message or "not found" in message or "is not supported" in message:
+        return (f"Model {model!r} was not found. Current ids look like gemini-3.8-flash, "
+                f"gemini-3.5-flash-lite, gemini-3.1-pro-preview.")
+    if "429" in message or "quota" in message or "rate" in message:
+        return "Rate limited or out of quota. Wait a minute, or check the plan for this project."
+    if "tls" in message or "ssl" in message or "network" in message or "connect" in message:
+        return ("The server could not reach the provider. If you are self-hosting, check that "
+                "the container has outbound network access.")
+    if "400" in message:
+        return "The provider rejected the request shape — this is a bug in ApexAgent, not your key."
+    return None
+
+
+@app.get("/api/models")
+async def list_models(provider: str = "google", api_key: str = "") -> dict[str, Any]:
+    """Asks the provider which models this key can actually use.
+
+    Hard-coded model lists rot — Gemini alone has renamed and retired a dozen ids
+    in a year. Querying is the only list that stays true.
+    """
+    import httpx
+
+    if not api_key:
+        return {"ok": False, "detail": "no key", "models": []}
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            if provider in {"google", "gemini"}:
+                response = await client.get(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    headers={"x-goog-api-key": api_key, "Authorization": f"Bearer {api_key}"},
+                    params={"pageSize": 200},
+                )
+                payload = response.json()
+                names = [
+                    entry["name"].split("/")[-1]
+                    for entry in payload.get("models", [])
+                    if "generateContent" in (entry.get("supportedGenerationMethods") or [])
+                ]
+            elif provider == "anthropic":
+                response = await client.get(
+                    "https://api.anthropic.com/v1/models",
+                    headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
+                )
+                names = [entry["id"] for entry in response.json().get("data", [])]
+            else:
+                response = await client.get(
+                    "https://api.openai.com/v1/models",
+                    headers={"Authorization": f"Bearer {api_key}"},
+                )
+                names = sorted(
+                    entry["id"] for entry in response.json().get("data", [])
+                    if entry.get("id")
+                )
+
+        if response.status_code != 200:
+            return {"ok": False, "detail": f"HTTP {response.status_code}: {response.text[:200]}",
+                    "models": []}
+        return {"ok": True, "models": sorted(set(names)), "detail": f"{len(set(names))} models"}
+
+    except Exception as error:  # noqa: BLE001
+        return {"ok": False, "detail": f"{type(error).__name__}: {error}", "models": []}
 
 
 @app.post("/api/chat")

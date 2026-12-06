@@ -529,6 +529,89 @@
     checkStatus();
   });
 
+  // ── key test: the fastest way to fix a wrong model or key ────────────
+
+  function currentSettings() {
+    return {
+      provider: $('provider').value,
+      model: $('model').value.trim(),
+      apiKey: $('api-key').value.trim(),
+      baseUrl: $('base-url').value.trim(),
+      temperature: Number($('temperature').value),
+    };
+  }
+
+  function showKeyResult(kind, html) {
+    const box = $('key-result');
+    box.className = 'key-result ' + kind;
+    box.innerHTML = html;
+    box.classList.remove('hidden');
+  }
+
+  $('test-key').addEventListener('click', async () => {
+    const settings = currentSettings();
+    if (!settings.apiKey) return showKeyResult('bad', 'No key entered.');
+
+    showKeyResult('', 'Testing…');
+    try {
+      const response = await fetch('/api/test-key', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider: settings.provider,
+          model: settings.model || 'gemini-3.8-flash',
+          api_key: settings.apiKey,
+        }),
+      });
+      const body = await response.json();
+      if (body.ok) {
+        showKeyResult('ok',
+          `<b>Works.</b> ${ApexMarkdown.escapeHtml(body.model || '')} — ` +
+          `${ApexMarkdown.escapeHtml(body.detail || '')}` +
+          (body.reply ? `<br>replied: “${ApexMarkdown.escapeHtml(body.reply)}”` : ''));
+      } else {
+        showKeyResult('bad',
+          `<b>Failed.</b> ${ApexMarkdown.escapeHtml(body.detail || '')}` +
+          (body.hint ? `<span class="hint">${ApexMarkdown.escapeHtml(body.hint)}</span>` : ''));
+      }
+    } catch (error) {
+      showKeyResult('bad', `<b>Could not reach the server.</b> ${ApexMarkdown.escapeHtml(error.message)}`);
+    }
+  });
+
+  $('refresh-models').addEventListener('click', async () => {
+    const settings = currentSettings();
+    if (!settings.apiKey) return showKeyResult('bad', 'No key entered — models are listed per key.');
+
+    showKeyResult('', 'Asking the provider…');
+    try {
+      const response = await fetch(
+        `/api/models?provider=${encodeURIComponent(settings.provider)}` +
+        `&api_key=${encodeURIComponent(settings.apiKey)}`);
+      const body = await response.json();
+      if (!body.ok) return showKeyResult('bad', ApexMarkdown.escapeHtml(body.detail || 'failed'));
+
+      // Rebuild the datalist from the live list — hard-coded ids rot.
+      const list = $('model-list');
+      list.innerHTML = '';
+      for (const name of body.models) {
+        const option = document.createElement('option');
+        option.value = name;
+        list.append(option);
+      }
+      // Prefer a flash model as the default; it is the cheapest that still
+      // does tool calling well.
+      const preferred = body.models.find((m) => m.includes('flash') && !m.includes('lite'))
+        || body.models[0];
+      if (preferred && !settings.model) $('model').value = preferred;
+
+      showKeyResult('ok', `<b>${body.models.length} models available.</b> ` +
+        `Type in the Model field and pick one — e.g. ${ApexMarkdown.escapeHtml(preferred || '')}.`);
+    } catch (error) {
+      showKeyResult('bad', ApexMarkdown.escapeHtml(error.message));
+    }
+  });
+
   $('clear-settings').addEventListener('click', () => {
     localStorage.removeItem(STORE);
     paintSettings();
