@@ -13,6 +13,8 @@ import SwiftUI
 import SwiftData
 import UserNotifications
 import BackgroundTasks
+// WidgetKit is kept for WidgetCenter.reloadAllTimelines(). The unsigned .ipa
+// embeds no widget extension, so the calls are guarded — see reloadWidgets().
 import WidgetKit
 
 @main
@@ -50,6 +52,27 @@ struct ApexAgentApp: App {
     }
 }
 
+// MARK: - Widget refresh
+
+enum WidgetRefresh {
+
+    /// Refreshes widget timelines, but only when a widget extension is actually
+    /// bundled with the app.
+    ///
+    /// `WidgetCenter.shared.reloadAllTimelines()` with no widget extension is a
+    /// no-op rather than a crash, but it is still a request for a surface that
+    /// does not exist. Checking first keeps the app honest about what it ships:
+    /// the unsigned .ipa deliberately carries no extensions, because each one
+    /// needs its own registered App ID and a free-ID re-sign cannot cover them.
+    static func reloadIfBundled() {
+        guard let plugins = Bundle.main.builtInPlugInsURL,
+              let contents = try? FileManager.default.contentsOfDirectory(atPath: plugins.path),
+              !contents.isEmpty
+        else { return }
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+}
+
 // MARK: - App delegate
 
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
@@ -65,7 +88,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             object: nil,
             queue: .main
         ) { _ in
-            WidgetCenter.shared.reloadAllTimelines()
+            WidgetRefresh.reloadIfBundled()
         }
         return true
     }
@@ -156,7 +179,7 @@ enum BackgroundTaskRegistrar {
             let container = AppContainer.shared
             await container.importer.importPending()
             await container.engine.resumeIfInterrupted()
-            WidgetCenter.shared.reloadAllTimelines()
+            WidgetRefresh.reloadIfBundled()
             task.setTaskCompleted(success: true)
         }
         task.expirationHandler = { work.cancel() }

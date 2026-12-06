@@ -28,17 +28,53 @@ enum Persistence {
     /// cannot be opened (e.g. a schema change during development) so the app
     /// degrades gracefully instead of crashing on launch.
     static let container: ModelContainer = {
+        // `groupContainer:` is NOT safe to request unconditionally.
+        //
+        // It asks SwiftData to open the store inside an App Group container,
+        // which requires the App Groups entitlement. When the app is re-signed
+        // with a free Apple ID it does not get that entitlement — and SwiftData
+        // does not degrade gracefully: ModelContainer throws, the store never
+        // opens, and the app dies on launch. The user sees an icon that bounces
+        // and closes, which is indistinguishable from "the build is broken".
+        //
+        // So: use the shared container only when the entitlement is actually in
+        // effect, and fall back to the app's own Application Support directory
+        // otherwise. Persistence.reminder explains the reduced capability once.
+        let inSharedGroup = SharedConstants.hasAppGroup
+
         let configuration = ModelConfiguration(
             "ApexAgent",
             schema: schema,
             isStoredInMemoryOnly: false,
             allowsSave: true,
-            groupContainer: .identifier(SharedConstants.appGroupID),
+            // `.none` means "the app's own container", which needs no
+            // entitlement. (The parameter is not Optional, so `nil` will not
+            // compile — a real error that cost a build.)
+            groupContainer: inSharedGroup
+                ? .identifier(SharedConstants.appGroupID)
+                : ModelConfiguration.GroupContainer.none,
             cloudKitDatabase: .none
         )
         do {
             return try ModelContainer(for: schema, configurations: [configuration])
         } catch {
+            // Second attempt without the group container: even when the
+            // entitlement exists, a stale store written by a differently
+            // signed build can fail to open.
+            if inSharedGroup {
+                let privateConfig = ModelConfiguration(
+                    "ApexAgent",
+                    schema: schema,
+                    isStoredInMemoryOnly: false,
+                    allowsSave: true,
+                    cloudKitDatabase: .none
+                )
+                if let container = try? ModelContainer(for: schema, configurations: [privateConfig]) {
+                    return container
+                }
+            }
+            // Last resort: in-memory. The app is fully usable, data just does
+            // not survive a relaunch — far better than a black screen.
             assertionFailure("Persistent store failed to open: \(error)")
             let memory = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
             return try! ModelContainer(for: schema, configurations: [memory])

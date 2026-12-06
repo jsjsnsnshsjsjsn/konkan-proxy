@@ -250,6 +250,14 @@ jobs:
           # verifies the result and fails the job if the layout is wrong.
           python3 deploy/ipa-shim.py --app "$APP" --out "dist/$(basename "$APP" .app)-unsigned.ipa"
 
+          # Full pre-flight audit: archive shape, version stamps, entitlements,
+          # signature residue, binaries, plist sanity, assets, device fit. It
+          # prints every blocker at once rather than failing on the first, and
+          # a non-installable .ipa can never reach the release.
+          python3 deploy/audit_ipa.py "dist/$(basename "$APP" .app)-unsigned.ipa" \
+            --expect-build "${{ steps.stamp.outputs.build }}" \
+            --expect-version "${{ steps.stamp.outputs.version }}"
+
       - name: Upload unsigned .ipa
         uses: actions/upload-artifact@v4
         with:
@@ -269,6 +277,15 @@ jobs:
           TAG="ipa-latest"
           IPA=$(ls dist/*.ipa | head -n1)
           SHA=$(echo "${{ github.sha }}" | cut -c1-7)
+          BUILD="${{ steps.stamp.outputs.build }}"
+
+          # A stable asset name is cache poison. Every browser, and the GitHub
+          # CDN, can serve the previous ApexAgent-unsigned.ipa for a URL whose
+          # content has since changed — so a download that looks successful can
+          # still contain an .ipa that fails to install. The build number in the
+          # filename makes each artefact a distinct URL that cannot be stale.
+          NAMED="dist/ApexAgent-build-${BUILD}.ipa"
+          cp "$IPA" "$NAMED"
 
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" \
@@ -283,11 +300,12 @@ jobs:
           The archive is verified by \`deploy/ipa-shim.py\` before upload."
           fi
 
-          gh release upload "$TAG" "$IPA" --clobber
+          gh release upload "$TAG" "$NAMED" "$IPA" --clobber
           gh release edit "$TAG" --target "${{ github.sha }}" \
             --notes "Rolling unsigned .ipa for commit \`$SHA\`.
 
-          **Download:** see the Assets below.
+          **Download:** \`ApexAgent-build-${BUILD}.ipa\` (below) — use this exact
+          name, it cannot be a stale cached copy.
           Install with TrollStore, or re-sign with AltStore / Sideloadly / ESign.
 
           Verified by \`deploy/ipa-shim.py\`: Payload-only layout, XML plists,

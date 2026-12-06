@@ -23,6 +23,7 @@ import collections
 import os
 import re
 import sys
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -192,6 +193,14 @@ SYNTHESISED = {
     "forEach", "first", "last", "count", "isEmpty", "prefix", "suffix",
     "indices", "startIndex", "endIndex", "formatted", "some", "none",
 }
+
+
+def or_sorted(names: set[str]) -> str:
+    """'A' / 'A and B' / 'A, B and C' — for readable diagnostics."""
+    ordered = sorted(names)
+    if len(ordered) <= 1:
+        return ordered[0] if ordered else "(none)"
+    return ", ".join(ordered[:-1]) + " and " + ordered[-1]
 
 
 def report(title: str, rows: list[str], fatal: bool = True) -> int:
@@ -538,6 +547,79 @@ def main() -> int:
             )
 
     problems += report("unsigned .ipa is a single bundle", bundle_problems)
+
+    # ── 7f · `Self.x` must be a member of the *enclosing* type ──────────
+    # Cost two CI rounds: a helper was declared on AppDelegate but called from
+    # BackgroundTaskRegistrar via `Self.`, which is a hard compile error that
+    # neither tree-sitter nor a file-wide name search can see. Real brace-depth
+    # tracking is needed to know which type encloses each `Self.` reference.
+    member_problems: list[str] = []
+    type_re = re.compile(
+        r"^[ \t]*(?:(?:public|private|internal|fileprivate|open|final)\s+)*"
+        r"(?:class|struct|enum|actor|extension)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    )
+    decl_re = re.compile(r"\b(?:func|var|let)\s+([A-Za-z_][A-Za-z0-9_]*)")
+    self_re = re.compile(r"\bSelf\.([A-Za-z_][A-Za-z0-9_]*)")
+
+    for swift_file in sorted(Path(ROOT).rglob("*.swift")):
+        if ".build" in swift_file.parts:
+            continue
+        try:
+            lines = swift_file.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+
+        # (depth_at_open, name) for every type currently open.
+        stack: list[tuple[int, str]] = []
+        depth = 0
+        # member name -> set of type names that declare it
+        owners: dict[str, set[str]] = {}
+        # (line_no, member, enclosing_type_or_None)
+        uses: list[tuple[int, str, str | None]] = []
+
+        for number, line in enumerate(lines, start=1):
+            opening = line.count("{")
+            closing = line.count("}")
+
+            declared_type = type_re.match(line)
+            if declared_type and opening:
+                depth += opening
+                stack.append((depth, declared_type.group(1)))
+                # Members inside declarations on the same line are rare; ignore.
+                for _ in range(closing):
+                    depth -= 1
+                    if stack and stack[-1][0] > depth:
+                        stack.pop()
+                continue
+
+            current_type = stack[-1][1] if stack else None
+
+            for match in decl_re.finditer(line):
+                if current_type:
+                    owners.setdefault(match.group(1), set()).add(current_type)
+
+            if "Self." in line:
+                for match in self_re.finditer(line):
+                    uses.append((number, match.group(1), current_type))
+
+            depth += opening - closing
+            while stack and stack[-1][0] > depth:
+                stack.pop()
+
+        for number, member, enclosing in uses:
+            declaring_types = owners.get(member, set())
+            if not declaring_types:
+                member_problems.append(
+                    f"{swift_file.relative_to(ROOT)}:{number} uses Self.{member}, "
+                    f"which no type in that file declares"
+                )
+            elif enclosing and enclosing not in declaring_types:
+                member_problems.append(
+                    f"{swift_file.relative_to(ROOT)}:{number} uses Self.{member} inside "
+                    f"'{enclosing}', but it is declared on {or_sorted(declaring_types)}"
+                )
+
+    problems += report("every Self.member reference resolves", sorted(set(member_problems)))
 
     # ── 8 · actor isolation (missing `await`) ──────────────────────────
     # A missing `await` before an actor member is a hard compile error, and it
